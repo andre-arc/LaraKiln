@@ -12,7 +12,7 @@ const SECTIONS: &[&str] = &[
 ];
 
 pub fn run(path: &Path) -> Result<(), String> {
-    let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e} (run `laraoxide audit` first)", path.display()))?;
+    let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e} (run `larakiln audit` first)", path.display()))?;
     let mut inv: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
 
     for section in SECTIONS {

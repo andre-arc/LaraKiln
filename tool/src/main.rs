@@ -43,7 +43,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("laraoxide: {e}");
+            eprintln!("larakiln: {e}");
             ExitCode::FAILURE
         }
     }

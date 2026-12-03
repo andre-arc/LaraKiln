@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
-  <title>LaraOxide: port Laravel PHP apps to Laravel Rust</title>
+  <title>LaraKiln: port Laravel PHP apps to Laravel Rust</title>
   <defs>
     <linearGradient id="ember" x1="0.15" y1="0" x2="0.75" y2="1">
       <stop offset="0" stop-color="#FF7448"/><stop offset="1" stop-color="#E8462A"/>
@@ -51,7 +51,7 @@
     <path d="M232 330 H330" fill="none" stroke="#FFF6EE" stroke-width="38" stroke-linecap="round" stroke-dasharray="18 50"/>
     <path d="M334 280 L386 330 L334 380" fill="none" stroke="#FFF6EE" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <text x="340" y="178" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="104" font-weight="800" letter-spacing="-3" fill="url(#word)">LaraOxide</text>
+  <text x="340" y="178" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="104" font-weight="800" letter-spacing="-3" fill="url(#word)">LaraKiln</text>
   <text x="344" y="236" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="32" font-weight="500" fill="#EADBD2">Port Laravel PHP apps to Laravel Rust,</text>
   <text x="344" y="278" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="32" font-weight="500" fill="#B79E92">and prove nothing broke.</text>
   <g transform="translate(96 344)">

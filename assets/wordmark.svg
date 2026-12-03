@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 220" width="800" height="220">
-  <title>LaraOxide</title>
+  <title>LaraKiln</title>
   <defs>
     <linearGradient id="ember" x1="0.15" y1="0" x2="0.75" y2="1">
       <stop offset="0" stop-color="#FF7448"/><stop offset="1" stop-color="#E8462A"/>
@@ -35,5 +35,5 @@
     <path d="M232 330 H330" fill="none" stroke="#FFF6EE" stroke-width="38" stroke-linecap="round" stroke-dasharray="18 50"/>
     <path d="M334 280 L386 330 L334 380" fill="none" stroke="#FFF6EE" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <text x="228" y="148" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="118" font-weight="800" letter-spacing="-3" fill="url(#word)">LaraOxide</text>
+  <text x="228" y="148" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="118" font-weight="800" letter-spacing="-3" fill="url(#word)">LaraKiln</text>
 </svg>

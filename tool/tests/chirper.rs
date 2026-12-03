@@ -4,18 +4,18 @@ use std::process::Command;
 
 use serde_json::Value;
 
-fn laraoxide(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_laraoxide")).args(args).output().unwrap()
+fn larakiln(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_larakiln")).args(args).output().unwrap()
 }
 
 #[test]
 fn audits_and_scores_chirper() {
-    let out = std::env::temp_dir().join(format!("laraoxide-chirper-{}.json", std::process::id()));
+    let out = std::env::temp_dir().join(format!("larakiln-chirper-{}.json", std::process::id()));
     let out_s = out.to_str().unwrap();
 
-    let audit = laraoxide(&["audit", "tests/fixtures/chirper", "--out", out_s, "--php", "false"]);
+    let audit = larakiln(&["audit", "tests/fixtures/chirper", "--out", out_s, "--php", "false"]);
     assert!(audit.status.success(), "{}", String::from_utf8_lossy(&audit.stderr));
-    let report = laraoxide(&["feasibility", out_s]);
+    let report = larakiln(&["feasibility", out_s]);
     assert!(report.status.success());
     let report = String::from_utf8(report.stdout).unwrap();
 

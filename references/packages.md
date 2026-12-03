@@ -1,6 +1,6 @@
 # Composer packages → Laravel Rust
 
-`laraoxide feasibility` uses this table (kept in sync with `tool/src/feasibility.rs`). A package that isn't listed is **red**: hard rule 3 forbids guessing a mapping. To add one, verify it against the on-disk docs or a spike, then add a row here and in the code.
+`larakiln feasibility` uses this table (kept in sync with `tool/src/feasibility.rs`). A package that isn't listed is **red**: hard rule 3 forbids guessing a mapping. To add one, verify it against the on-disk docs or a spike, then add a row here and in the code.
 
 | Package | Status | Rust side |
 | --- | --- | --- |

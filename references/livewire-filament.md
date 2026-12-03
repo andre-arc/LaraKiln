@@ -2,7 +2,7 @@
 
 Researched Dec 2, 2026 against laravel-rust 0.1.4. Livewire, Filament and Nova have **no Laravel Rust equivalent**, and that won't change by porting code: they run in PHP. The framework docs never mention them; the Rust answer for interactive UI is Inertia (React, Vue, Svelte, SSR), plus Jinja views with fragments.
 
-> **Nova disclaimer:** Laravel Nova is not supported. Nova is commercial, closed-source software from Laravel. LaraOxide doesn't port, convert or copy Nova code or its UI, and isn't affiliated with or endorsed by Laravel. Apps that use Nova get a red audit item: keep the Nova panel in PHP (behind the strangler config) under your own Nova licence, and port the rest of the app.
+> **Nova disclaimer:** Laravel Nova is not supported. Nova is commercial, closed-source software from Laravel. LaraKiln doesn't port, convert or copy Nova code or its UI, and isn't affiliated with or endorsed by Laravel. Apps that use Nova get a red audit item: keep the Nova panel in PHP (behind the strangler config) under your own Nova licence, and port the rest of the app.
 
 ## Why they can't be ported directly
 
@@ -40,7 +40,7 @@ Laravel ships the same starter app as a Livewire kit and as an Inertia React kit
 | Modal components (`delete-user-modal`) | React component inside the page | Unchanged |
 | `#[Title('…')]` | `<Head title>` | `head` metadata or the React `<Head>` |
 
-Why two steps: rewriting Livewire → Inertia **inside the PHP app** keeps the existing PHP tests, sessions and data. Once a page is Inertia, `laraoxide feasibility` scores it green, and the Rust port keeps the React page almost untouched. Doing UI rewrite and language switch at once doubles what can break and makes failures hard to trace.
+Why two steps: rewriting Livewire → Inertia **inside the PHP app** keeps the existing PHP tests, sessions and data. Once a page is Inertia, `larakiln feasibility` scores it green, and the Rust port keeps the React page almost untouched. Doing UI rewrite and language switch at once doubles what can break and makes failures hard to trace.
 
 ## Livewire reactivity → polling and live props (verified, 0.1.4)
 
@@ -56,11 +56,11 @@ Requirements: Inertia client 3.11+, Echo with `live: echo()` in `createInertiaAp
 
 ## Not recommended: Dioxus LiveView on the Axum router (unverified)
 
-Sometimes suggested as a "pure Rust Livewire". Laravel Rust is built on Axum, and handlers accept any Axum extractor (`handlers.md`), but the 0.1.4 docs have **no API for mounting a raw Axum router or tower service** (`nest_service`, `merge`). Even if it can be done, a LiveView island bypasses Inertia, the auth guards, `#[laravel::input]` validation and the test helpers, and it keeps a WebSocket and server-side state per open page. Needs a spike before LaraOxide recommends it; until then use live props or polling.
+Sometimes suggested as a "pure Rust Livewire". Laravel Rust is built on Axum, and handlers accept any Axum extractor (`handlers.md`), but the 0.1.4 docs have **no API for mounting a raw Axum router or tower service** (`nest_service`, `merge`). Even if it can be done, a LiveView island bypasses Inertia, the auth guards, `#[laravel::input]` validation and the test helpers, and it keeps a WebSocket and server-side state per open page. Needs a spike before LaraKiln recommends it; until then use live props or polling.
 
-## What LaraOxide does with these apps
+## What LaraKiln does with these apps
 
-- `laraoxide feasibility` keeps Livewire, Filament and Nova **red**: a Livewire page can't be half-moved, and hard rule 3 forbids guessing a mapping.
+- `larakiln feasibility` keeps Livewire, Filament and Nova **red**: a Livewire page can't be half-moved, and hard rule 3 forbids guessing a mapping.
 - Planned: show a strategy per red item (keep in PHP / Inertia / Jinja fragments), and a partial-port verdict ("N of M routes can move now; `/admin` stays in PHP").
 - Planned (Pro 1.1): port Filament resources to Rust handlers + Inertia React admin pages; custom pages and plugins stay in PHP as `PORT-TODO`. Nova is not supported: keep it in PHP (strategy 1).
 - Planned (Pro candidate): an assisted Livewire → Inertia rewrite inside the PHP app, using the starter-kit pair as the reference corpus.

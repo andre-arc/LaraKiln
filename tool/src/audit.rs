@@ -27,7 +27,7 @@ pub fn run(app: &Path, out: &Path, php: &str) -> Result<(), String> {
     });
 
     let inventory = json!({
-        "laraoxide": env!("CARGO_PKG_VERSION"),
+        "larakiln": env!("CARGO_PKG_VERSION"),
         "app": app_info(&app),
         "routes": routes,
         "models": models(&app),
@@ -51,7 +51,7 @@ pub fn run(app: &Path, out: &Path, php: &str) -> Result<(), String> {
     fs::write(out, serde_json::to_string_pretty(&inventory).unwrap()).map_err(|e| e.to_string())?;
     let count = |k: &str| inventory[k].as_array().map_or(0, Vec::len);
     eprintln!(
-        "laraoxide audit: {} routes, {} models, {} requests, {} views, {} packages, {} data risks -> {}",
+        "larakiln audit: {} routes, {} models, {} requests, {} views, {} packages, {} data risks -> {}",
         count("routes"),
         count("models"),
         count("requests"),

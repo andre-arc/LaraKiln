@@ -5,18 +5,21 @@ description: >
   the port behaves the same. Use when the user wants to migrate, port,
   convert or rewrite a Laravel PHP app, controller, model, Blade view or
   test in Laravel Rust, asks whether their Laravel app can move to Rust,
-  or runs /port-audit, /port-plan or /port-verify.
+  or runs /port-audit, /port-plan, /port-next or /port-verify.
 ---
 
 # Laravel PHP → Laravel Rust
 
-Preview release: `/port-audit`, `/port-plan` and `/port-verify` (route parity) are available. `/port-next` comes later.
+Preview release: `/port-audit`, `/port-plan`, `/port-next` and `/port-verify` (route parity) are available. Behaviour checks beyond the ported tests (HTTP diff) come later.
 
 ## Hard rules
 
 1. Before writing Rust, run `.agents/skills/writing-laravel-rust-apps/scripts/docs-path.sh` in the Rust app and read the docs it points to. Never write Laravel Rust APIs from memory. When a bundled skill and the docs disagree, the docs win (see `references/php-to-rust-traps.md`).
 2. The PHP app is read-only. Never write into it.
 3. Never invent a mapping. An unknown package or feature stays red until someone verifies it.
+4. One `PORTING.md` item at a time, in order. Don't start the next item while the current one fails to build.
+5. Port behaviour, not syntax: same status codes, redirects, validation rules and messages, and auth as the PHP code. Never drop `Authenticate`, a policy check or a validation rule to make something compile.
+6. Tick an item only when `cargo build` passes, the item has no `PORT-TODO` left, and its ported tests pass. Never weaken or delete a test to make it pass.
 
 ## /port-audit
 
@@ -45,6 +48,18 @@ Answers "In what order do we port it?" Run after `/port-audit`.
 2. Show the user the progress line, the phase headings with item counts, and the Blocked list. For each blocked item, explain the options from `references/livewire-filament.md` or `references/packages.md`; the user decides.
 3. Commit `PORTING.md` to the Rust app's repo. It's the shared state between sessions: tick an item (`- [x]`) only when its Rust code compiles and its ported tests pass. Re-running `larakiln manifest` after a new audit keeps every tick.
 4. Once the user has a Rust app (`laravel new <name> --rust`), run `larakiln codegen inventory.json --rust <rust-app>`. It writes models (columns from the PHP migrations, casts, relations), input structs, handler stubs, the route file and Blade → Jinja views, and never overwrites an existing file. Follow the wiring steps in `<rust-app>/larakiln-codegen.md`, then `cargo build`. Every guess is marked `PORT-TODO`; resolve those while working through `PORTING.md`, not all at once.
+
+## /port-next
+
+Answers "What do I port now, and where?" Repeat it until `PORTING.md` is done.
+
+1. `larakiln next PORTING.md --inventory inventory.json --rust <rust-app>`. It prints the first unticked item, its PHP source (file and method), the stub `larakiln codegen` wrote for it with its `PORT-TODO` lines, the reference file to read, and when it's done.
+2. If the item says **needs a human**, explain the choice to the user and let them decide before writing code.
+3. Read the PHP source and the reference, then the framework docs for that topic (hard rule 1). Fill in the stub, or write the item by hand if nothing was generated. Remove each `PORT-TODO` as you resolve it.
+4. `cargo build`. If the item has a PHP test, port it as `#[laravel::test]` and run it. Fix until both pass (hard rules 5 and 6).
+5. Tick the item in `PORTING.md`, tell the user what changed in one or two lines, and stop. Run the next item only when asked, or when the user asked to port several.
+
+After the last item of a controller, run `/port-verify`.
 
 ## /port-verify
 

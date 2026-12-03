@@ -2,6 +2,7 @@ mod audit;
 mod codegen;
 mod feasibility;
 mod manifest;
+mod next;
 mod route_parity;
 
 use std::path::PathBuf;
@@ -53,6 +54,17 @@ enum Command {
         #[arg(long)]
         rust: PathBuf,
     },
+    /// Print the first unticked PORTING.md item: its PHP source, its generated Rust stub and PORT-TODOs,
+    /// the reference to read, and when it counts as done.
+    Next {
+        #[arg(default_value = "PORTING.md")]
+        porting: PathBuf,
+        #[arg(long, default_value = "inventory.json")]
+        inventory: PathBuf,
+        /// The Laravel Rust app, to find the stub `larakiln codegen` wrote for the item.
+        #[arg(long)]
+        rust: Option<PathBuf>,
+    },
     /// Check every PHP route has a Rust route (method + URI) with the same auth. Exits 1 on gaps.
     RouteParity {
         #[arg(default_value = "inventory.json")]
@@ -78,6 +90,7 @@ fn main() -> ExitCode {
         Command::Feasibility { inventory } => feasibility::run(&inventory).map(|()| true),
         Command::Manifest { inventory, out } => manifest::run(&inventory, &out).map(|()| true),
         Command::Codegen { inventory, rust } => codegen::run(&inventory, &rust).map(|()| true),
+        Command::Next { porting, inventory, rust } => next::run(&porting, &inventory, rust.as_deref()).map(|()| true),
         Command::RouteParity { inventory, rust, rust_cmd, rust_routes, ignore } => route_parity::run(
             &inventory,
             route_parity::Rust { dir: rust.as_deref(), cmd: &rust_cmd, routes: rust_routes.as_deref() },

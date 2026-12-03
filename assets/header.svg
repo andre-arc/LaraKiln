@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320">
+  <title>LaraOxide: port Laravel PHP apps to Laravel Rust</title>
+  <defs>
+    <linearGradient id="ember" x1="0.15" y1="0" x2="0.75" y2="1">
+      <stop offset="0" stop-color="#FF7448"/><stop offset="1" stop-color="#E8462A"/>
+    </linearGradient>
+    <linearGradient id="rust" x1="0.3" y1="0.2" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#B5521F"/><stop offset="0.6" stop-color="#8E3B15"/><stop offset="1" stop-color="#5F270D"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.26"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="hex"><path d="M256 26 L455 141 V371 L256 486 L57 371 V141 Z"/></clipPath>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FF7448"/><stop offset="0.44" stop-color="#EE5530"/>
+      <stop offset="0.52" stop-color="#D0662B"/><stop offset="1" stop-color="#C0612A"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FF7448"/><stop offset="1" stop-color="#B5521F"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.18" cy="0.3" r="0.7">
+      <stop offset="0" stop-color="#FF6A3D" stop-opacity="0.20"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="0.92" cy="0.9" r="0.6">
+      <stop offset="0" stop-color="#8E3B15" stop-opacity="0.35"/><stop offset="1" stop-color="#8E3B15" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#FFFFFF" fill-opacity="0.05"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="320" rx="24" fill="#16100E"/>
+  <rect width="1280" height="320" rx="24" fill="url(#dots)"/>
+  <rect width="1280" height="320" rx="24" fill="url(#glow)"/>
+  <rect width="1280" height="320" rx="24" fill="url(#glow2)"/>
+  <g transform="translate(44 60) scale(0.39)">
+    <path d="M256 26 L455 141 V371 L256 486 L57 371 V141 Z" fill="url(#ember)"/>
+    <g clip-path="url(#hex)">
+      <path d="M512 118 C470 150 452 132 418 176 C392 210 404 238 362 262 C322 286 338 322 298 352 C262 380 270 414 226 438 C196 456 170 470 120 512 H512 Z" fill="url(#rust)"/>
+      <path d="M512 118 C470 150 452 132 418 176 C392 210 404 238 362 262 C322 286 338 322 298 352 C262 380 270 414 226 438 C196 456 170 470 120 512" fill="none" stroke="#FF9A5C" stroke-opacity="0.55" stroke-width="5"/>
+      <g fill="#4A1E09" opacity="0.6">
+        <circle cx="404" cy="330" r="15"/><circle cx="366" cy="404" r="10"/><circle cx="430" cy="262" r="7"/>
+        <circle cx="318" cy="452" r="8"/><circle cx="440" cy="392" r="12"/><circle cx="392" cy="290" r="5"/>
+        <circle cx="338" cy="420" r="5"/><circle cx="410" cy="440" r="7"/><circle cx="452" cy="330" r="6"/>
+      </g>
+      <g fill="#E07A3E" opacity="0.45">
+        <circle cx="384" cy="352" r="5"/><circle cx="420" cy="372" r="4"/><circle cx="352" cy="380" r="3"/><circle cx="446" cy="294" r="3"/><circle cx="300" cy="474" r="4"/>
+      </g>
+      <path d="M0 0 H512 V230 H0 Z" fill="url(#shine)"/>
+    </g>
+    <path d="M176 128 V330" fill="none" stroke="#FFF6EE" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M232 330 H330" fill="none" stroke="#FFF6EE" stroke-width="38" stroke-linecap="round" stroke-dasharray="18 50"/>
+    <path d="M334 280 L386 330 L334 380" fill="none" stroke="#FFF6EE" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="268" y="148" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="76" font-weight="800" letter-spacing="-2" fill="url(#word)">LaraOxide</text>
+  <text x="270" y="194" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#EADBD2">Port Laravel PHP apps to Laravel Rust</text>
+  <text x="270" y="228" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#B79E92">and prove nothing broke.</text>
+  <g font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="600" letter-spacing="1">
+    <rect x="270" y="252" width="84" height="30" rx="15" fill="#FF7448" fill-opacity="0.14"/><text x="312" y="272" text-anchor="middle" fill="#FF9A72">AUDIT</text>
+    <rect x="364" y="252" width="76" height="30" rx="15" fill="#E0632A" fill-opacity="0.14"/><text x="402" y="272" text-anchor="middle" fill="#F0915A">PORT</text>
+    <rect x="450" y="252" width="88" height="30" rx="15" fill="#B5521F" fill-opacity="0.22"/><text x="494" y="272" text-anchor="middle" fill="#D98A5A">VERIFY</text>
+  </g>
+  <g transform="translate(790 28)">
+    <rect width="450" height="118" rx="14" fill="#221815" stroke="#FF7448" stroke-opacity="0.55" stroke-width="2"/>
+    <rect width="6" height="118" rx="3" fill="#FF7448"/>
+    <text x="24" y="32" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" letter-spacing="1.5" fill="#FF7448">LARAVEL PHP</text>
+    <text x="24" y="64" font-family="'JetBrains Mono', 'Fira Code', 'SF Mono', Menlo, Consolas, monospace" font-size="19" fill="#F3E6DE">Route::resource('chirps', …);</text>
+    <text x="24" y="92" font-family="'JetBrains Mono', 'Fira Code', 'SF Mono', Menlo, Consolas, monospace" font-size="19" fill="#F3E6DE">@foreach ($chirps as $chirp)</text>
+  </g>
+  <path d="M1015 152 V178" stroke="#D9622C" stroke-width="4" stroke-linecap="round"/>
+  <path d="M1003 168 L1015 182 L1027 168" fill="none" stroke="#C85A24" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(790 188)">
+    <rect width="450" height="118" rx="14" fill="#221815" stroke="#C0612A" stroke-opacity="0.55" stroke-width="2"/>
+    <rect width="6" height="118" rx="3" fill="#C0612A"/>
+    <text x="24" y="32" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" letter-spacing="1.5" fill="#C0612A">LARAVEL RUST</text>
+    <text x="24" y="64" font-family="'JetBrains Mono', 'Fira Code', 'SF Mono', Menlo, Consolas, monospace" font-size="19" fill="#F3E6DE">resource!(chirps::{index, …});</text>
+    <text x="24" y="92" font-family="'JetBrains Mono', 'Fira Code', 'SF Mono', Menlo, Consolas, monospace" font-size="19" fill="#F3E6DE">{% for chirp in chirps %}</text>
+  </g>
+</svg>

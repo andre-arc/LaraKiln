@@ -1,0 +1,11 @@
+# Traps (found in the spike)
+
+1. **`Crypt::encrypt($v)` (default) stores PHP `serialize()` text.** Rust decrypts the bytes but can't parse them. `encryptString` and the `encrypted`/`encrypted:array` casts are fine. Audit: flag `Crypt::encrypt(` without `, false`; re-encrypt those values as JSON before cutover.
+2. **Unloaded relations panic (500).** Every relation a view or handler reads needs `.with(..)`. Replay every GET route to find misses; the error names the fix.
+3. **Bundled skills have wrong examples on 0.1.4** — trust the on-disk docs over the skills:
+   - `Post::latest()` doesn't exist → `Post::query().latest(Post::created_at)`.
+   - `app.acting_as(&user).post(..)` doesn't exist → `app.post(..).acting_as(&user)`.
+4. **Route names don't exist in Rust.** `route('chirps.edit')` becomes a handler path (`route!(chirps::edit, ..)` / `route("chirps::edit", ..)`). Keep a name → handler table from both `route:list --json` outputs.
+5. **Template dates render in UTC** unless `tz=".."` is passed; PHP used `APP_TIMEZONE`.
+6. **`auth()` isn't available in templates** — pass what the view needs from the handler.
+7. **MariaDB needs a `mariadb://` URL** (feature `database-mysql`) so the query builder emits MariaDB SQL.

@@ -4,13 +4,6 @@
     <linearGradient id="ember" x1="0.15" y1="0" x2="0.75" y2="1">
       <stop offset="0" stop-color="#FF7448"/><stop offset="1" stop-color="#E8462A"/>
     </linearGradient>
-    <linearGradient id="rust" x1="0.3" y1="0.2" x2="0.9" y2="1">
-      <stop offset="0" stop-color="#B5521F"/><stop offset="0.6" stop-color="#8E3B15"/><stop offset="1" stop-color="#5F270D"/>
-    </linearGradient>
-    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.26"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-    <clipPath id="hex"><path d="M256 26 L455 141 V371 L256 486 L57 371 V141 Z"/></clipPath>
     <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#FF7448"/><stop offset="0.44" stop-color="#EE5530"/>
       <stop offset="0.52" stop-color="#D0662B"/><stop offset="1" stop-color="#C0612A"/>
@@ -22,34 +15,47 @@
       <stop offset="0" stop-color="#FF6A3D" stop-opacity="0.20"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/>
     </radialGradient>
     <radialGradient id="glow2" cx="0.92" cy="0.9" r="0.6">
-      <stop offset="0" stop-color="#8E3B15" stop-opacity="0.35"/><stop offset="1" stop-color="#8E3B15" stop-opacity="0"/>
+      <stop offset="0" stop-color="#FF9A3D" stop-opacity="0.16"/><stop offset="1" stop-color="#FF9A3D" stop-opacity="0"/>
     </radialGradient>
     <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1.2" fill="#FFFFFF" fill-opacity="0.05"/>
     </pattern>
+    <linearGradient id="clay" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9A3A16"/><stop offset="1" stop-color="#5A200B"/>
+    </linearGradient>
+    <linearGradient id="fire" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#D8401F"/><stop offset="0.55" stop-color="#FF6A3D"/><stop offset="1" stop-color="#FFB14A"/>
+    </linearGradient>
+    <radialGradient id="hearth" cx="0.5" cy="1" r="0.75">
+      <stop offset="0" stop-color="#FFE29A" stop-opacity="0.9"/><stop offset="1" stop-color="#FFB14A" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="mouth"><path d="M120 452 V226 A136 136 0 0 1 392 226 V452 Z"/></clipPath>
   </defs>
   <rect width="1280" height="640" fill="#16100E"/>
   <rect width="1280" height="640" fill="url(#dots)"/>
   <rect width="1280" height="640" fill="url(#glow)"/>
   <rect width="1280" height="640" fill="url(#glow2)"/>
   <g transform="translate(96 72) scale(0.42)">
-    <path d="M256 26 L455 141 V371 L256 486 L57 371 V141 Z" fill="url(#ember)"/>
-    <g clip-path="url(#hex)">
-      <path d="M512 118 C470 150 452 132 418 176 C392 210 404 238 362 262 C322 286 338 322 298 352 C262 380 270 414 226 438 C196 456 170 470 120 512 H512 Z" fill="url(#rust)"/>
-      <path d="M512 118 C470 150 452 132 418 176 C392 210 404 238 362 262 C322 286 338 322 298 352 C262 380 270 414 226 438 C196 456 170 470 120 512" fill="none" stroke="#FF9A5C" stroke-opacity="0.55" stroke-width="5"/>
-      <g fill="#4A1E09" opacity="0.6">
-        <circle cx="404" cy="330" r="15"/><circle cx="366" cy="404" r="10"/><circle cx="430" cy="262" r="7"/>
-        <circle cx="318" cy="452" r="8"/><circle cx="440" cy="392" r="12"/><circle cx="392" cy="290" r="5"/>
-        <circle cx="338" cy="420" r="5"/><circle cx="410" cy="440" r="7"/><circle cx="452" cy="330" r="6"/>
-      </g>
-      <g fill="#E07A3E" opacity="0.45">
-        <circle cx="384" cy="352" r="5"/><circle cx="420" cy="372" r="4"/><circle cx="352" cy="380" r="3"/><circle cx="446" cy="294" r="3"/><circle cx="300" cy="474" r="4"/>
-      </g>
-      <path d="M0 0 H512 V230 H0 Z" fill="url(#shine)"/>
+    <path d="M76 470 V226 A180 180 0 0 1 436 226 V470 Z" fill="url(#clay)"/>
+    <path d="M76 470 V226 A180 180 0 0 1 436 226 V470" fill="none" stroke="#C8582A" stroke-opacity="0.55" stroke-width="4"/>
+    <g stroke="#3E1606" stroke-opacity="0.75" stroke-width="5" stroke-linecap="round">
+      <path d="M392 226 H436 M373.8 158 L411.9 136 M324 108.2 L346 70.1 M256 90 V46 M188 108.2 L166 70.1 M138.2 158 L100.1 136 M120 226 H76"/>
+      <path d="M76 300 H120 M76 380 H120 M392 300 H436 M392 380 H436 M98 226 V300 M98 380 V458 M414 300 V380"/>
     </g>
-    <path d="M176 128 V330" fill="none" stroke="#FFF6EE" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M232 330 H330" fill="none" stroke="#FFF6EE" stroke-width="38" stroke-linecap="round" stroke-dasharray="18 50"/>
-    <path d="M334 280 L386 330 L334 380" fill="none" stroke="#FFF6EE" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M120 452 V226 A136 136 0 0 1 392 226 V452 Z" fill="url(#fire)"/>
+    <g clip-path="url(#mouth)">
+      <rect x="120" y="290" width="272" height="162" fill="url(#hearth)"/>
+      <path d="M150 452 C150 420 172 412 168 384 C190 404 196 428 190 452 Z" fill="#FFD27A" opacity="0.55"/>
+      <path d="M220 452 C222 430 238 424 236 404 C254 420 258 440 254 452 Z" fill="#FFF1C2" opacity="0.5"/>
+      <path d="M300 452 C296 418 324 404 316 372 C346 398 350 430 344 452 Z" fill="#FFD27A" opacity="0.5"/>
+    </g>
+    <rect x="52" y="456" width="408" height="32" rx="10" fill="#4A1A08"/>
+    <rect x="52" y="456" width="408" height="5" rx="2.5" fill="#C8582A" fill-opacity="0.5"/>
+    <g transform="translate(8 40) scale(0.92)">
+      <path d="M176 128 V330" fill="none" stroke="#FFF6EE" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M232 330 H330" fill="none" stroke="#FFF6EE" stroke-width="38" stroke-linecap="round" stroke-dasharray="18 50"/>
+      <path d="M334 280 L386 330 L334 380" fill="none" stroke="#FFF6EE" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
   </g>
   <text x="340" y="178" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="104" font-weight="800" letter-spacing="-3" fill="url(#word)">LaraKiln</text>
   <text x="344" y="236" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="32" font-weight="500" fill="#EADBD2">Port Laravel PHP apps to Laravel Rust,</text>

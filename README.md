@@ -2,7 +2,7 @@
 
 # LaraKiln (preview)
 
-An agent skill that checks whether a Laravel PHP app can be ported to [Laravel Rust](https://github.com/laravel/rust-framework), and how much work it is. Preview: audit only.
+An agent skill that checks whether a Laravel PHP app can be ported to [Laravel Rust](https://github.com/laravel/rust-framework), and how much work it is. Preview: audit only. Support for [Laravel for Go](https://github.com/laravel/go) is planned.
 
 ```sh
 cargo install --path tool --locked

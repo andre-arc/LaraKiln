@@ -35,5 +35,17 @@ fn audits_and_scores_chirper() {
     assert!(inv["routes"].as_array().unwrap().is_empty());
     assert!(report.contains("Re-run with a working --php"), "{report}");
 
+    let plan = out.with_extension("md");
+    let manifest = larakiln(&["manifest", out_s, "--out", plan.to_str().unwrap()]);
+    assert!(manifest.status.success(), "{}", String::from_utf8_lossy(&manifest.stderr));
+    let md = std::fs::read_to_string(&plan).unwrap();
+    assert!(md.find("`model:User`").unwrap() < md.find("`model:Chirp`").unwrap(), "{md}");
+    assert!(md.contains("`policy:ChirpPolicy`") && md.contains("## 7. Tests"));
+
+    let inside = larakiln(&["manifest", out_s, "--out", "tests/fixtures/chirper/PORTING.md"]);
+    assert!(!inside.status.success(), "must refuse to write into the PHP app");
+    assert!(!std::path::Path::new("tests/fixtures/chirper/PORTING.md").exists());
+
     let _ = std::fs::remove_file(out);
+    let _ = std::fs::remove_file(plan);
 }

@@ -1,5 +1,6 @@
 mod audit;
 mod feasibility;
+mod manifest;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -33,12 +34,21 @@ enum Command {
         #[arg(default_value = "inventory.json")]
         inventory: PathBuf,
     },
+    /// Write PORTING.md: the porting checklist in dependency order (keeps ticked items).
+    Manifest {
+        #[arg(default_value = "inventory.json")]
+        inventory: PathBuf,
+        /// Where to write the checklist. Never inside the PHP app.
+        #[arg(long, default_value = "PORTING.md")]
+        out: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Audit { app, out, php } => audit::run(&app, &out, &php),
         Command::Feasibility { inventory } => feasibility::run(&inventory),
+        Command::Manifest { inventory, out } => manifest::run(&inventory, &out),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -5,12 +5,12 @@ description: >
   the port behaves the same. Use when the user wants to migrate, port,
   convert or rewrite a Laravel PHP app, controller, model, Blade view or
   test in Laravel Rust, asks whether their Laravel app can move to Rust,
-  or runs /port-audit.
+  or runs /port-audit or /port-plan.
 ---
 
 # Laravel PHP → Laravel Rust
 
-Preview release: only `/port-audit` is available. Porting commands (`/port-plan`, `/port-next`, `/port-verify`) come later.
+Preview release: `/port-audit` and `/port-plan` are available. `/port-next` and `/port-verify` come later.
 
 ## Hard rules
 
@@ -36,6 +36,14 @@ Answers "Will this app port, and how much work is it?" Writes nothing to the PHP
 Present the report to the user as is: the verdict, the per-section table, then blockers (red) and items that need a human (yellow). For each red package, say it has no verified mapping yet; do not suggest a crate unless the user asks, and then mark it unverified.
 
 If the report notes routes couldn't be listed, tell the user how to fix `--php` and re-run; don't guess routes from the route files.
+
+## /port-plan
+
+Answers "In what order do we port it?" Run after `/port-audit`.
+
+1. `larakiln manifest inventory.json --out PORTING.md` (next to `inventory.json`, never inside the PHP app). It re-scores the inventory and writes the checklist in dependency order: data and packages, models and policies, input structs, views, routes grouped by controller, background work, tests. Red items go to a separate **Blocked** list and aren't part of the plan.
+2. Show the user the progress line, the phase headings with item counts, and the Blocked list. For each blocked item, explain the options from `references/livewire-filament.md` or `references/packages.md`; the user decides.
+3. Commit `PORTING.md` to the Rust app's repo. It's the shared state between sessions: tick an item (`- [x]`) only when its Rust code compiles and its ported tests pass. Re-running `larakiln manifest` after a new audit keeps every tick.
 
 ## What the colours mean
 

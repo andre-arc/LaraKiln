@@ -12,9 +12,20 @@ const SECTIONS: &[&str] = &[
 ];
 
 pub fn run(path: &Path) -> Result<(), String> {
-    let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e} (run `larakiln audit` first)", path.display()))?;
-    let mut inv: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let mut inv = load(path)?;
+    score_all(&mut inv);
+    fs::write(path, serde_json::to_string_pretty(&inv).unwrap()).map_err(|e| e.to_string())?;
+    print!("{}", report(&inv));
+    Ok(())
+}
 
+pub fn load(path: &Path) -> Result<Value, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e} (run `larakiln audit` first)", path.display()))?;
+    serde_json::from_str(&raw).map_err(|e| e.to_string())
+}
+
+/// Writes `status` and `reason` into every item.
+pub fn score_all(inv: &mut Value) {
     for section in SECTIONS {
         if let Some(items) = inv[*section].as_array_mut() {
             for item in items {
@@ -24,9 +35,6 @@ pub fn run(path: &Path) -> Result<(), String> {
             }
         }
     }
-    fs::write(path, serde_json::to_string_pretty(&inv).unwrap()).map_err(|e| e.to_string())?;
-    print!("{}", report(&inv));
-    Ok(())
 }
 
 fn score(section: &str, item: &Value) -> (&'static str, String) {
@@ -162,7 +170,7 @@ fn view(v: &Value) -> (&'static str, String) {
     if todo.is_empty() {
         ("green", "every directive is in the Blade → Jinja table".into())
     } else {
-        ("yellow", format!("needs a human: {}", todo.join(", ")))
+        ("yellow", format!("no verified Jinja mapping for {}", todo.join(", ")))
     }
 }
 

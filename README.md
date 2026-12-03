@@ -2,15 +2,16 @@
 
 # LaraKiln (preview)
 
-An agent skill that checks whether a Laravel PHP app can be ported to [Laravel Rust](https://github.com/laravel/rust-framework), and how much work it is. Preview: audit only. Support for [Laravel for Go](https://github.com/laravel/go) is planned.
+An agent skill that checks whether a Laravel PHP app can be ported to [Laravel Rust](https://github.com/laravel/rust-framework), and how much work it is. Preview: audit and porting plan. Support for [Laravel for Go](https://github.com/laravel/go) is planned.
 
 ```sh
 cargo install --path tool --locked
 larakiln audit ../my-laravel-app --out inventory.json
 larakiln feasibility inventory.json
+larakiln manifest inventory.json --out PORTING.md
 ```
 
-Every item gets green (verified mapping), yellow (needs a person) or red (no mapping). Nothing is guessed, and the PHP app is never written to.
+Every item gets green (verified mapping), yellow (needs a person) or red (no mapping). Nothing is guessed, and the PHP app is never written to. `manifest` turns the audit into `PORTING.md`, a checklist in dependency order (data, models, input, views, routes by controller, background work, tests), with red items set aside; re-running it keeps your ticks.
 
 Tested on: a Laravel Bootcamp Chirper app, the React and Livewire starter kits, Ping CRM and BookStack. Targets laravel-rust 0.1.4.
 

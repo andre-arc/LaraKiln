@@ -5,12 +5,12 @@ description: >
   the port behaves the same. Use when the user wants to migrate, port,
   convert or rewrite a Laravel PHP app, controller, model, Blade view or
   test in Laravel Rust, asks whether their Laravel app can move to Rust,
-  or runs /port-audit or /port-plan.
+  or runs /port-audit, /port-plan or /port-verify.
 ---
 
 # Laravel PHP → Laravel Rust
 
-Preview release: `/port-audit` and `/port-plan` are available. `/port-next` and `/port-verify` come later.
+Preview release: `/port-audit`, `/port-plan` and `/port-verify` (route parity) are available. `/port-next` comes later.
 
 ## Hard rules
 
@@ -44,6 +44,16 @@ Answers "In what order do we port it?" Run after `/port-audit`.
 1. `larakiln manifest inventory.json --out PORTING.md` (next to `inventory.json`, never inside the PHP app). It re-scores the inventory and writes the checklist in dependency order: data and packages, models and policies, input structs, views, routes grouped by controller, background work, tests. Red items go to a separate **Blocked** list and aren't part of the plan.
 2. Show the user the progress line, the phase headings with item counts, and the Blocked list. For each blocked item, explain the options from `references/livewire-filament.md` or `references/packages.md`; the user decides.
 3. Commit `PORTING.md` to the Rust app's repo. It's the shared state between sessions: tick an item (`- [x]`) only when its Rust code compiles and its ported tests pass. Re-running `larakiln manifest` after a new audit keeps every tick.
+
+## /port-verify
+
+Answers "Does the Rust app answer every URL the PHP app does?" Run it after each ported controller and before cutover.
+
+1. `larakiln route-parity inventory.json --rust <rust-app>`. It runs `cargo run -q -- route:list --json` in the Rust app (`--rust-cmd laravel` if the Laravel CLI is installed) and compares method + URI (parameter names may differ) with the PHP routes in the inventory.
+2. Pass `--ignore <prefix>` for each path the user decided to keep in PHP (for example `--ignore /admin --ignore /livewire`). Blocked routes, `/up` (built in) and framework routes such as `/storage/{path}` are skipped automatically and listed with the reason.
+3. Exit code 1 means routes are missing or there's an **auth gap**: a route behind `auth` in PHP has no `Authenticate` middleware in Rust. Treat an auth gap as a security bug and fix it before anything else.
+
+Route parity proves the URLs exist, not that they behave the same; the ported tests do that.
 
 ## What the colours mean
 

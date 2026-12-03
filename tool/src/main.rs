@@ -1,6 +1,7 @@
 mod audit;
 mod feasibility;
 mod manifest;
+mod route_parity;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -42,16 +43,39 @@ enum Command {
         #[arg(long, default_value = "PORTING.md")]
         out: PathBuf,
     },
+    /// Check every PHP route has a Rust route (method + URI) with the same auth. Exits 1 on gaps.
+    RouteParity {
+        #[arg(default_value = "inventory.json")]
+        inventory: PathBuf,
+        /// The Laravel Rust app; runs `<rust-cmd> route:list --json` there.
+        #[arg(long, required_unless_present = "rust_routes", conflicts_with = "rust_routes")]
+        rust: Option<PathBuf>,
+        /// Command that runs the Rust app's console, e.g. "laravel".
+        #[arg(long, default_value = "cargo run -q --")]
+        rust_cmd: String,
+        /// Saved output of the Rust app's `route:list --json`, instead of --rust.
+        #[arg(long)]
+        rust_routes: Option<PathBuf>,
+        /// URI prefix kept in PHP on purpose (path split), e.g. --ignore /admin. Repeatable.
+        #[arg(long)]
+        ignore: Vec<String>,
+    },
 }
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
-        Command::Audit { app, out, php } => audit::run(&app, &out, &php),
-        Command::Feasibility { inventory } => feasibility::run(&inventory),
-        Command::Manifest { inventory, out } => manifest::run(&inventory, &out),
+        Command::Audit { app, out, php } => audit::run(&app, &out, &php).map(|()| true),
+        Command::Feasibility { inventory } => feasibility::run(&inventory).map(|()| true),
+        Command::Manifest { inventory, out } => manifest::run(&inventory, &out).map(|()| true),
+        Command::RouteParity { inventory, rust, rust_cmd, rust_routes, ignore } => route_parity::run(
+            &inventory,
+            route_parity::Rust { dir: rust.as_deref(), cmd: &rust_cmd, routes: rust_routes.as_deref() },
+            &ignore,
+        ),
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
         Err(e) => {
             eprintln!("larakiln: {e}");
             ExitCode::FAILURE

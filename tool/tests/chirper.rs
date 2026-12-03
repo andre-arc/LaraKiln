@@ -46,6 +46,11 @@ fn audits_and_scores_chirper() {
     assert!(!inside.status.success(), "must refuse to write into the PHP app");
     assert!(!std::path::Path::new("tests/fixtures/chirper/PORTING.md").exists());
 
+    // The fixture was audited without PHP, so there are no routes to compare: a clear error, not a pass.
+    let parity = larakiln(&["route-parity", out_s, "--rust-routes", "Cargo.toml"]);
+    assert!(!parity.status.success());
+    assert!(String::from_utf8_lossy(&parity.stderr).contains("no PHP routes"));
+
     let _ = std::fs::remove_file(out);
     let _ = std::fs::remove_file(plan);
 }

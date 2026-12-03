@@ -58,7 +58,7 @@
     </g>
   </g>
   <text x="340" y="178" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="104" font-weight="800" letter-spacing="-3" fill="url(#word)">LaraKiln</text>
-  <text x="344" y="236" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="32" font-weight="500" fill="#EADBD2">Port Laravel PHP apps to Laravel Rust,</text>
+  <text x="344" y="236" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="32" font-weight="500" fill="#EADBD2">Port Laravel PHP apps to a new runtime,</text>
   <text x="344" y="278" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="32" font-weight="500" fill="#B79E92">and prove nothing broke.</text>
   <g transform="translate(96 344)">
     <rect width="500" height="118" rx="14" fill="#221815" stroke="#FF7448" stroke-opacity="0.55" stroke-width="2"/>

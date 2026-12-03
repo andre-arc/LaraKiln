@@ -26,7 +26,7 @@ Pick per area of the app, not per app.
 
 ## Strategy 2 in detail: the Rosetta stone
 
-Laravel ships the same starter app as a Livewire kit and as an Inertia React kit (both in `corpus/`). They map **page for page**: 12 React pages, each with a Livewire page counterpart; the Livewire modals and sub-forms become components inside a React page. That gives a verified translation:
+Laravel ships the same starter app as a Livewire kit and as an Inertia React kit (the official `laravel/livewire-starter-kit` and `laravel/react-starter-kit`). They map **page for page**: 12 React pages, each with a Livewire page counterpart; the Livewire modals and sub-forms become components inside a React page. That gives a verified translation:
 
 | Livewire | Inertia (PHP) | Then in Laravel Rust |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ Sometimes suggested as a "pure Rust Livewire". Laravel Rust is built on Axum, an
 
 ## What LaraOxide does with these apps
 
-- `laraoxide feasibility` keeps Livewire, Filament and Nova **red**, as hard rule 4 requires (never half-port).
+- `laraoxide feasibility` keeps Livewire, Filament and Nova **red**: a Livewire page can't be half-moved, and hard rule 3 forbids guessing a mapping.
 - Planned: show a strategy per red item (keep in PHP / Inertia / Jinja fragments), and a partial-port verdict ("N of M routes can move now; `/admin` stays in PHP").
 - Planned (Pro 1.1): port Filament resources to Rust handlers + Inertia React admin pages; custom pages and plugins stay in PHP as `PORT-TODO`. Nova is not supported: keep it in PHP (strategy 1).
 - Planned (Pro candidate): an assisted Livewire → Inertia rewrite inside the PHP app, using the starter-kit pair as the reference corpus.
@@ -68,7 +68,7 @@ Sometimes suggested as a "pure Rust Livewire". Laravel Rust is built on Axum, an
 ## Sources
 
 - Laravel Rust 0.1.4 on-disk docs: no mention of Livewire, Filament or Nova; `views.md` "Rendering fragments"; `inertia.md` (Polling, Live props, Broadcast new values); `broadcasting.md`; `websockets.md` (Reverb). No docs for mounting raw Axum routers.
-- `corpus/livewire-starter-kit` vs `corpus/react-starter-kit` (page-for-page comparison above).
+- `laravel/livewire-starter-kit` vs `laravel/react-starter-kit` (page-for-page comparison above).
 - Flavio Copes, "The complete guide to Laravel Rust": Livewire is tied to PHP/Blade and has no Rust port; Inertia v3 is the default for interactive UI (secondary source).
 - Spatie, "Livewire and Inertia: how we love and use both"; Laracasts thread on Livewire vs Inertia (a Livewire component ≈ controller + page).
 - docs.rs: `adminx`, `rustio-admin`, `axum-admin` (maturity unverified).

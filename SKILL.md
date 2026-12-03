@@ -22,8 +22,10 @@ Preview release: only `/port-audit` is available. Porting commands (`/port-plan`
 
 Answers "Will this app port, and how much work is it?" Writes nothing to the PHP app.
 
-1. Build the tool once (needs Rust 1.85+; Laravel Rust itself needs 1.99+):
+1. Install the `laraoxide` CLI once, unless `laraoxide --help` already works (needs Rust 1.85+; Laravel Rust itself needs 1.99+). If this skill folder has a `tool/` directory:
    `cargo install --path <this skill>/tool --locked`
+   Otherwise, from the public repo:
+   `cargo install --git https://github.com/andre-arc/LaraOxide laraoxide --locked`
 2. Inventory the app. `--php` is the command that runs PHP in the app directory (default `php`); routes come from `artisan route:list --json`, so the app's dependencies must be installed:
    `laraoxide audit <php-app> --out inventory.json`
    With Docker instead of local PHP:

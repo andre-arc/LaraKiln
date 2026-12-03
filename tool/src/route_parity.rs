@@ -58,7 +58,7 @@ fn shape(uri: &str) -> String {
     re.replace_all(&uri, "{}").into_owned()
 }
 
-fn php_auth(r: &Value) -> bool {
+pub(crate) fn php_auth(r: &Value) -> bool {
     r["middleware"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|m| {
         m == "auth" || m.starts_with("auth:") || m.starts_with("Illuminate\\Auth\\Middleware\\Authenticate")
     })
@@ -69,7 +69,7 @@ fn rust_auth(r: &Value) -> bool {
 }
 
 /// Why a PHP route needs no Rust twin, if it doesn't.
-fn ignored(r: &Value, ignore: &[String]) -> Option<String> {
+pub(crate) fn ignored(r: &Value, ignore: &[String]) -> Option<String> {
     let uri = r["uri"].as_str().unwrap_or("");
     let action = r["action"].as_str().unwrap_or("");
     if let Some(p) = ignore.iter().find(|p| uri.starts_with(p.as_str())) {

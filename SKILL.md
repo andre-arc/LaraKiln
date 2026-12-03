@@ -44,6 +44,7 @@ Answers "In what order do we port it?" Run after `/port-audit`.
 1. `larakiln manifest inventory.json --out PORTING.md` (next to `inventory.json`, never inside the PHP app). It re-scores the inventory and writes the checklist in dependency order: data and packages, models and policies, input structs, views, routes grouped by controller, background work, tests. Red items go to a separate **Blocked** list and aren't part of the plan.
 2. Show the user the progress line, the phase headings with item counts, and the Blocked list. For each blocked item, explain the options from `references/livewire-filament.md` or `references/packages.md`; the user decides.
 3. Commit `PORTING.md` to the Rust app's repo. It's the shared state between sessions: tick an item (`- [x]`) only when its Rust code compiles and its ported tests pass. Re-running `larakiln manifest` after a new audit keeps every tick.
+4. Once the user has a Rust app (`laravel new <name> --rust`), run `larakiln codegen inventory.json --rust <rust-app>`. It writes models (columns from the PHP migrations, casts, relations), input structs, handler stubs, the route file and Blade → Jinja views, and never overwrites an existing file. Follow the wiring steps in `<rust-app>/larakiln-codegen.md`, then `cargo build`. Every guess is marked `PORT-TODO`; resolve those while working through `PORTING.md`, not all at once.
 
 ## /port-verify
 

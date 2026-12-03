@@ -1,4 +1,5 @@
 mod audit;
+mod codegen;
 mod feasibility;
 mod manifest;
 mod route_parity;
@@ -43,6 +44,15 @@ enum Command {
         #[arg(long, default_value = "PORTING.md")]
         out: PathBuf,
     },
+    /// Write models, input structs, handler stubs, routes and Jinja views into a Laravel Rust app.
+    /// Never overwrites; PORT-TODO marks what's left; wiring steps go to larakiln-codegen.md.
+    Codegen {
+        #[arg(default_value = "inventory.json")]
+        inventory: PathBuf,
+        /// The Laravel Rust app (from `laravel new <name> --rust`).
+        #[arg(long)]
+        rust: PathBuf,
+    },
     /// Check every PHP route has a Rust route (method + URI) with the same auth. Exits 1 on gaps.
     RouteParity {
         #[arg(default_value = "inventory.json")]
@@ -67,6 +77,7 @@ fn main() -> ExitCode {
         Command::Audit { app, out, php } => audit::run(&app, &out, &php).map(|()| true),
         Command::Feasibility { inventory } => feasibility::run(&inventory).map(|()| true),
         Command::Manifest { inventory, out } => manifest::run(&inventory, &out).map(|()| true),
+        Command::Codegen { inventory, rust } => codegen::run(&inventory, &rust).map(|()| true),
         Command::RouteParity { inventory, rust, rust_cmd, rust_routes, ignore } => route_parity::run(
             &inventory,
             route_parity::Rust { dir: rust.as_deref(), cmd: &rust_cmd, routes: rust_routes.as_deref() },

@@ -375,7 +375,7 @@ fn strip_parens(s: &str) -> String {
 }
 
 // ponytail: ignores brackets inside strings; fine for rule arrays, upgrade to a PHP parser if corpus apps break it.
-fn balanced(s: &str, open: char, close: char) -> Option<String> {
+pub(crate) fn balanced(s: &str, open: char, close: char) -> Option<String> {
     let mut depth = 0;
     for (i, ch) in s.char_indices() {
         if ch == open {

@@ -90,7 +90,7 @@ fn line(item: &Value, done: &HashSet<String>, note: Option<String>) -> String {
     s + "\n"
 }
 
-fn controller(route: &Value) -> String {
+pub(crate) fn controller(route: &Value) -> String {
     let action = route["action"].as_str().unwrap_or("Closure");
     let class = action.split('@').next().unwrap_or(action);
     class.rsplit('\\').next().unwrap_or(class).to_string()

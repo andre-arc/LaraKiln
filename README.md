@@ -10,7 +10,7 @@ An agent skill and CLI that ports a Laravel PHP app to a new Laravel runtime and
 | [Laravel for Go](https://github.com/laravel/go) | Planned |
 
 ```sh
-cargo install --path tool --locked
+cargo install larakiln --locked   # or: cargo install --path tool --locked, from a clone
 larakiln audit ../my-laravel-app --out inventory.json
 larakiln feasibility inventory.json
 larakiln manifest inventory.json --out PORTING.md

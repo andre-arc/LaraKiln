@@ -1,11 +1,15 @@
 [package]
 name = "larakiln"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Audit a Laravel PHP app for porting to Laravel Rust"
+description = "Port Laravel PHP apps to a new Laravel runtime (Laravel Rust today) and check nothing was lost: audit, plan, codegen, route parity"
 license = "MIT"
-publish = false
+repository = "https://github.com/andre-arc/LaraKiln"
+readme = "../README.md"
+keywords = ["laravel", "php", "migration", "codegen", "porting"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["tests"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }

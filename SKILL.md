@@ -25,10 +25,9 @@ Preview release: `/port-audit`, `/port-plan`, `/port-next` and `/port-verify` (r
 
 Answers "Will this app port, and how much work is it?" Writes nothing to the PHP app.
 
-1. Install the `larakiln` CLI once, unless `larakiln --help` already works (needs Rust 1.85+; Laravel Rust itself needs 1.99+). If this skill folder has a `tool/` directory:
-   `cargo install --path <this skill>/tool --locked`
-   Otherwise, from the public repo:
-   `cargo install --git https://github.com/andre-arc/LaraKiln larakiln --locked`
+1. Install the `larakiln` CLI once, unless `larakiln --help` already works (needs Rust 1.85+; Laravel Rust itself needs 1.99+):
+   `cargo install larakiln --locked`
+   If this skill folder has a `tool/` directory (a clone of the repo), `cargo install --path <this skill>/tool --locked` installs that exact version instead.
 2. Inventory the app. `--php` is the command that runs PHP in the app directory (default `php`); routes come from `artisan route:list --json`, so the app's dependencies must be installed:
    `larakiln audit <php-app> --out inventory.json`
    With Docker instead of local PHP:

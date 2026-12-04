@@ -19,8 +19,10 @@
 | `resend/resend-laravel` | green | Resend mailer (`RESEND_API_KEY`) |
 | `laravel/sanctum` | yellow | No built-in API tokens; Sanctum-compatible guard in `auth-sessions.md` keeps existing tokens |
 | `tightenco/ziggy` | yellow | Frontend `route()` names become handler paths |
+| `laravel/chisel` | green | Install-time tool that strips starter-kit features; not used at runtime |
+| `laravel/wayfinder` | yellow | Generated TypeScript route helpers (`@laravel/vite-plugin-wayfinder`); regenerate from the Rust routes or hard-code the URLs |
 | `livewire/livewire`, `livewire/volt`, `filament/*` | red | PHP-only UI stacks; see `livewire-filament.md` (keep in PHP, or rewrite in Inertia or Jinja) |
 | `laravel/nova` | red | Not supported (commercial, closed source): keep it in PHP under your own licence |
 | Any `require-dev` package | green | Dev-only, not shipped |
 
-Unmapped packages seen in the corpus (candidates for future rows, each needs a verified crate and a spike): `league/glide-symfony`, `intervention/image`, `dompdf/dompdf`, `knplabs/knp-snappy`, `league/commonmark`, `league/html-to-markdown`, `ezyang/htmlpurifier`, `bacon/bacon-qr-code`, `pragmarx/google2fa`, `onelogin/php-saml`, `league/oauth2-client`, `phpseclib/phpseclib`, `socialiteproviders/*`, `laravel/wayfinder`.
+Unmapped packages seen in the corpus (candidates for future rows, each needs a verified crate and a spike): `league/glide-symfony`, `intervention/image`, `dompdf/dompdf`, `knplabs/knp-snappy`, `league/commonmark`, `league/html-to-markdown`, `ezyang/htmlpurifier`, `bacon/bacon-qr-code`, `pragmarx/google2fa`, `onelogin/php-saml`, `league/oauth2-client`, `phpseclib/phpseclib`, `socialiteproviders/*`.

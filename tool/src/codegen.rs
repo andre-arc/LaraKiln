@@ -41,10 +41,14 @@ pub fn run(inventory: &Path, rust: &Path) -> Result<(), String> {
     files.extend(handler_files);
     files.extend(views(&inv, &php, &names));
 
-    let (mut written, mut skipped, mut todos) = (Vec::new(), Vec::new(), 0);
+    let (mut written, mut skipped, mut skipped_notes, mut todos) = (Vec::new(), Vec::new(), Vec::new(), 0);
     for (rel, text) in &files {
         let path = rust.join(rel);
         if path.exists() {
+            skipped_notes.push(match missing_fields(&path, text) {
+                Some(m) => format!("- `{rel}`: lacks {m}; add them, or the relations to this model won't compile"),
+                None => format!("- `{rel}`"),
+            });
             skipped.push(rel.clone());
             continue;
         }
@@ -68,7 +72,7 @@ pub fn run(inventory: &Path, rust: &Path) -> Result<(), String> {
         report += &format!(
             "## Skipped: already exist ({})\n\nCompare these by hand with what codegen would have written (delete the file and re-run to see it).\n\n{}\n",
             skipped.len(),
-            skipped.iter().map(|s| format!("- `{s}`")).collect::<Vec<_>>().join("\n")
+            skipped_notes.join("\n")
         );
     }
     fs::write(rust.join("larakiln-codegen.md"), report).map_err(|e| e.to_string())?;
@@ -119,6 +123,15 @@ fn ident(s: &str) -> String {
     if RESERVED.contains(&s.as_str()) { format!("{s}_") } else { s }
 }
 
+/// Fields a generated model has that the existing file doesn't, as "`a`, `b`".
+fn missing_fields(existing: &Path, generated: &str) -> Option<String> {
+    let have = fs::read_to_string(existing).ok()?;
+    let field = Regex::new(r"(?m)^\s*pub (\w+):").unwrap();
+    let have: Vec<String> = field.captures_iter(&have).map(|c| c[1].to_string()).collect();
+    let missing: Vec<String> = field.captures_iter(generated).map(|c| c[1].to_string()).filter(|f| !have.contains(f)).map(|f| format!("`{f}`")).collect();
+    (!missing.is_empty()).then(|| missing.join(", "))
+}
+
 fn class_basename(s: &str) -> &str {
     s.rsplit('\\').next().unwrap_or(s)
 }
@@ -146,7 +159,43 @@ impl Models {
             let table = m["table"].as_str().map(String::from).unwrap_or_else(|| plural(&snake(&name)));
             (name, m.clone(), table)
         }).collect();
-        Models { list, tables: migrations(php) }
+        let mut models = Models { list, tables: migrations(php) };
+        models.match_key_types();
+        models
+    }
+
+    /// Laravel Rust needs a foreign key column of exactly its key's type: `increments('id')` (i32)
+    /// with `foreignId('x_id')` (i64), or `id()` with `integer('x_id')`, would not compile.
+    fn match_key_types(&mut self) {
+        let id_ty = |tables: &HashMap<String, Vec<Column>>, table: &str| -> Option<String> {
+            tables.get(table)?.iter().find(|c| c.name == "id").map(|c| c.ty.clone())
+        };
+        let mut fixes = Vec::new(); // (table, column, type)
+        for (name, m, table) in &self.list {
+            for r in m["relations"].as_array().into_iter().flatten() {
+                let related = r["related"].as_str().unwrap_or("");
+                let Some((_, _, rtable)) = self.list.iter().find(|(n, _, _)| n == related) else { continue };
+                match r["type"].as_str() {
+                    Some("belongsTo") => {
+                        let fk = format!("{}_id", snake(r["name"].as_str().unwrap_or("")));
+                        if let Some(t) = id_ty(&self.tables, rtable) {
+                            fixes.push((table.clone(), fk, t));
+                        }
+                    }
+                    Some("hasMany" | "hasOne") => {
+                        if let Some(t) = id_ty(&self.tables, table) {
+                            fixes.push((rtable.clone(), format!("{}_id", snake(name)), t));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (table, col, ty) in fixes {
+            if let Some(c) = self.tables.get_mut(&table).and_then(|cols| cols.iter_mut().find(|c| c.name == col)) {
+                c.ty = ty;
+            }
+        }
     }
 
     fn has(&self, name: &str) -> bool {
@@ -308,8 +357,8 @@ fn apply(cols: &mut Vec<Column>, stmt: &str) {
     let col = |name: &str, ty: &str, nullable: bool| Column { name: name.into(), ty: ty.into(), nullable, note: None };
     let first = names.first().cloned();
     let ty = match method {
-        "id" | "bigIncrements" | "increments" | "foreignId" | "unsignedBigInteger" | "bigInteger" => "i64",
-        "integer" | "unsignedInteger" | "mediumInteger" | "smallInteger" | "tinyInteger" | "unsignedSmallInteger" | "unsignedTinyInteger" | "unsignedMediumInteger" | "year" => "i32",
+        "id" | "bigIncrements" | "foreignId" | "unsignedBigInteger" | "bigInteger" => "i64",
+        "increments" | "integer" | "unsignedInteger" | "mediumInteger" | "smallInteger" | "tinyInteger" | "unsignedSmallInteger" | "unsignedTinyInteger" | "unsignedMediumInteger" | "year" => "i32",
         "string" | "char" | "text" | "mediumText" | "longText" | "tinyText" | "uuid" | "ulid" | "enum" | "ipAddress" | "macAddress" | "set" => "String",
         "boolean" => "bool",
         "decimal" | "unsignedDecimal" => "Decimal",
@@ -487,7 +536,9 @@ fn handlers(inv: &Value, models: &Models) -> (Vec<(String, String)>, String, Has
         } else {
             let base = class.trim_end_matches("Controller");
             let func = action.split_once('@').map_or("handle".to_string(), |(_, m)| if m == "__invoke" { "handle".into() } else { ident(m) });
-            (plural(&snake(if base.is_empty() { &class } else { base })), func)
+            // `ChirpController` → `chirps`; `ContactsController` is already plural → `contacts`.
+            let module = snake(if base.is_empty() { &class } else { base });
+            (if module.ends_with('s') { module } else { plural(&module) }, func)
         };
         if let Some(n) = r["name"].as_str() {
             names.insert(n.to_string(), format!("{module}::{func}"));
@@ -543,11 +594,13 @@ fn handlers(inv: &Value, models: &Models) -> (Vec<(String, String)>, String, Has
         for (r, func) in funcs {
             let method = r["method"].as_str().unwrap_or("GET");
             let mut args = Vec::new();
+            let params: Vec<String> = param_re.captures_iter(r["uri"].as_str().unwrap_or("")).map(|c| c[1].to_string()).collect();
             if php_auth(r) {
-                args.push("Authenticated(_user): Authenticated<User>".to_string());
+                // `/users/{user}` binds `_user` already; the logged-in user needs another name.
+                let me = if params.iter().any(|p| ident(p) == "user") { "_auth_user" } else { "_user" };
+                args.push(format!("Authenticated({me}): Authenticated<User>"));
                 uses.insert("crate::models::User".into());
             }
-            let params: Vec<String> = param_re.captures_iter(r["uri"].as_str().unwrap_or("")).map(|c| c[1].to_string()).collect();
             let model_params: Vec<(String, String)> = params.iter().map(|p| (p.clone(), studly(p))).collect();
             if !params.is_empty() && model_params.iter().all(|(_, m)| models.has(m)) {
                 for (p, m) in &model_params {
@@ -902,4 +955,25 @@ mod tests {
             assert!(j.contains(want), "missing {want:?} in:\n{j}");
         }
     }
+
+    #[test]
+    fn foreign_keys_take_their_keys_type() {
+        let col = |name: &str, ty: &str| Column { name: name.into(), ty: ty.into(), nullable: false, note: None };
+        let mut models = Models {
+            list: vec![
+                ("Account".into(), json!({"relations": [{"name": "contacts", "related": "Contact", "type": "hasMany"}]}), "accounts".into()),
+                ("Contact".into(), json!({"relations": [{"name": "organization", "related": "Organization", "type": "belongsTo"}]}), "contacts".into()),
+                ("Organization".into(), json!({}), "organizations".into()),
+            ],
+            tables: HashMap::from([
+                ("accounts".into(), vec![col("id", "i32")]),
+                ("contacts".into(), vec![col("id", "i64"), col("account_id", "i64"), col("organization_id", "i64")]),
+                ("organizations".into(), vec![col("id", "i32")]),
+            ]),
+        };
+        models.match_key_types();
+        let ty = |c: &str| models.tables["contacts"].iter().find(|x| x.name == c).unwrap().ty.clone();
+        assert_eq!((ty("account_id"), ty("organization_id"), ty("id")), ("i32".into(), "i32".into(), "i64".into()));
+    }
+
 }

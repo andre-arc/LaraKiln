@@ -80,4 +80,4 @@ Route parity proves the URLs exist, not that they behave the same; the ported te
 ## References
 
 Mappings verified so far, for planning and for answering questions:
-`references/blade-to-jinja.md`, `routing-handlers.md`, `validation.md`, `models-eloquent.md`, `auth-sessions.md`, `packages.md`, `php-to-rust-traps.md`, and `livewire-filament.md` (strategies for red Livewire, Filament and Nova items; explain these when the audit flags them).
+`references/blade-to-jinja.md`, `routing-handlers.md`, `validation.md`, `models-eloquent.md`, `auth-sessions.md`, `inertia.md`, `queues-mail-events.md`, `config-env.md` (env vars, Cargo features, custom middleware), `packages.md`, `php-to-rust-traps.md`, and `livewire-filament.md` (strategies for red Livewire, Filament and Nova items; explain these when the audit flags them).

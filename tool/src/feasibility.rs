@@ -193,6 +193,8 @@ fn package(p: &Value) -> (&'static str, String) {
         "resend/resend-laravel" => ("green", "built-in Resend mailer"),
         "laravel/sanctum" => ("yellow", "no built-in API tokens; use the Sanctum-compatible guard"),
         "tightenco/ziggy" => ("yellow", "frontend route() helper: route names become handler paths"),
+        "laravel/chisel" => ("green", "starter-kit install-time feature stripper; nothing runs at request time"),
+        "laravel/wayfinder" => ("yellow", "generated TypeScript route helpers: regenerate them from the Rust routes, or hard-code the URLs"),
         "livewire/livewire" | "livewire/volt" => ("red", "PHP-only UI stack; rewrite the UI in Inertia or Jinja"),
         "laravel/nova" => ("red", "Nova is not supported (commercial, closed source); keep the Nova panel in PHP under your own licence"),
         n if n.starts_with("filament/") => ("red", "PHP-only UI stack; rewrite the UI in Inertia or Jinja"),

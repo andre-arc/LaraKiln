@@ -78,11 +78,13 @@ pub(crate) fn ignored(r: &Value, ignore: &[String]) -> Option<String> {
     if r["status"] == "red" {
         return Some("blocked: no Rust mapping (see PORTING.md)".into());
     }
-    if action.contains("HealthCheck") {
-        return Some("built in: `.health(\"/up\")` in src/app.rs, not listed by route:list".into());
-    }
     const VENDOR: &[&str] = &["/storage/{path}", "/sanctum/csrf-cookie", "/_ignition", "/_debugbar", "/telescope", "/horizon", "/__clockwork", "/_boost"];
-    VENDOR.iter().find(|v| uri.starts_with(*v)).map(|v| format!("framework/dev-tool route ({v}); add it by hand if the app relies on it"))
+    if let Some(v) = VENDOR.iter().find(|v| uri.starts_with(*v)) {
+        return Some(format!("framework/dev-tool route ({v}); add it by hand if the app relies on it"));
+    }
+    // Laravel 11 lists `health: '/up'` as a closure; later versions as HealthCheck.
+    (action.contains("HealthCheck") || (uri == "/up" && action == "Closure"))
+        .then(|| "built in: `.health(\"/up\")` in src/app.rs, not listed by route:list".into())
 }
 
 fn compare(php: &[Value], rust: &[Value], ignore: &[String]) -> (String, bool) {
@@ -157,6 +159,7 @@ mod tests {
             json!({"id": "route:DELETE:/chirps/{chirp}", "method": "DELETE", "uri": "/chirps/{chirp}", "action": "C@destroy", "middleware": ["web"]}),
             json!({"id": "route:GET:/up", "method": "GET", "uri": "/up", "action": "Illuminate\\Foundation\\Http\\HealthCheck", "middleware": []}),
             json!({"id": "route:GET:/admin", "method": "GET", "uri": "/admin", "action": "A@index", "middleware": []}),
+            json!({"id": "route:GET:/_ignition/health-check", "method": "GET", "uri": "/_ignition/health-check", "action": "Spatie\\LaravelIgnition\\Http\\Controllers\\HealthCheckController", "middleware": []}),
         ];
         let rust = [
             json!({"methods": ["GET", "HEAD"], "uri": "/chirps", "handler": "app::http::handlers::chirps::index", "middleware": ["laravel::auth::middleware::Authenticate"]}),
@@ -170,6 +173,7 @@ mod tests {
         assert!(md.contains("## Missing in Rust (1)") && md.contains("`route:DELETE:/chirps/{chirp}`"));
         assert!(md.contains("## Auth gaps") && md.contains("chirps::update"), "{md}");
         assert!(md.contains("built in") && md.contains("--ignore /admin"));
+        assert!(md.contains("`route:GET:/_ignition/health-check`: framework/dev-tool route"), "{md}");
         assert!(md.contains("`GET|HEAD /api/me`") && !md.contains("{fallback}"));
     }
 }

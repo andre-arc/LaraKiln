@@ -40,15 +40,18 @@ fn php_source(section: &str, item: &Value) -> Option<String> {
     item["file"].as_str().map(|f| format!("`{f}`"))
 }
 
-fn reference(section: &str) -> &'static str {
+fn reference(section: &str, inertia: bool) -> &'static str {
     match section {
-        "models" | "policies" => "models-eloquent.md",
-        "requests" => "validation.md",
-        "views" => "blade-to-jinja.md",
-        "data_risks" => "auth-sessions.md",
-        "packages" => "packages.md",
+        "models" | "policies" => "`references/models-eloquent.md`",
+        "requests" => "`references/validation.md`",
+        "views" => "`references/blade-to-jinja.md`",
+        "data_risks" => "`references/auth-sessions.md`",
+        "packages" => "`references/packages.md`",
+        "middleware" => "`references/config-env.md`",
+        "jobs" | "mail" | "notifications" | "events" | "listeners" | "commands" | "schedule" => "`references/queues-mail-events.md`",
         "tests" => "the testing docs from docs-path.sh",
-        _ => "routing-handlers.md",
+        _ if inertia => "`references/routing-handlers.md` and `references/inertia.md`",
+        _ => "`references/routing-handlers.md`",
     }
 }
 
@@ -120,7 +123,8 @@ fn render(md: &str, inv: &Value, rust: Option<&Path>) -> String {
     };
     let app = inv["app"]["path"].as_str().unwrap_or("<php-app>");
     out += &format!("- **PHP (read only):** {} in `{app}`\n", php_source(section, item).unwrap_or_else(|| "no source file (decide from the note above)".into()));
-    out += &format!("- **Reference:** `references/{}`, then `references/php-to-rust-traps.md`\n", reference(section));
+    let inertia = inv["app"]["frontend"].as_str().is_some_and(|f| f.starts_with("inertia"));
+    out += &format!("- **Reference:** {}, then `references/php-to-rust-traps.md`\n", reference(section, inertia));
     match rust {
         None => out += "- **Rust:** pass `--rust <rust-app>` to find the generated stub\n",
         Some(dir) => {

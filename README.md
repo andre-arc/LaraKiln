@@ -6,7 +6,7 @@ An agent skill and CLI that ports a Laravel PHP app to a new Laravel runtime and
 
 | Target | Status |
 | --- | --- |
-| [Laravel Rust](https://github.com/laravel/rust-framework) | Preview (laravel-rust 0.1.4) |
+| [Laravel Rust](https://github.com/laravel/rust-framework) | Preview (laravel-rust 0.1.4–0.2.0) |
 | [Laravel for Go](https://github.com/laravel/go) | Planned |
 
 ```sh

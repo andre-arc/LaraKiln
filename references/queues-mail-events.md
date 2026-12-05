@@ -1,6 +1,6 @@
 # Queues, mail, events, notifications, scheduling
 
-Checked against the laravel-rust 0.1.4 docs (`queues.md`, `mail.md`, `events.md`, `notifications.md`, `scheduling.md`). Rows marked **verified** were ported and tested on chirper-tdd (Dec 2026); the rest is docs-only.
+Checked against the laravel-rust 0.1.4 and 0.2.0 docs (`queues.md`, `mail.md`, `events.md`, `notifications.md`, `scheduling.md`). Rows marked **verified** were ported and tested on chirper-tdd (Dec 2026); the rest is docs-only.
 
 ## Jobs and queues
 
@@ -31,7 +31,7 @@ Checked against the laravel-rust 0.1.4 docs (`queues.md`, `mail.md`, `events.md`
 | `queue:restart`, `queue:pause`/`continue`, `queue:clear`, `queue:failed`, `queue:retry {id\|all}`, `queue:forget`, `queue:flush --hours`, `queue:retry-batch`, `queue:prune-batches` | same command names | Restart/pause need a shared cache store |
 | `Queue::size()` | `queue::manager().sizes("database", "emails").await?` | `None` if driver can't count |
 | `QUEUE_CONNECTION` = `database` / `redis` / `sqs` / `sync` / `null` | `database` / `redis` (feature `redis`) / `sqs` (feature `sqs`) / `cloud` / `sync` / `discard` | `DB_QUEUE_TABLE`, `DB_QUEUE`, `REDIS_QUEUE` env vars; Redis queue keys are not prefixed |
-| `jobs` / `failed_jobs` / `job_batches` migrations | `laravel::queue::tables!();` in the jobs migration | Rust schema differs: `timestamp` columns, `failed_jobs.job_id` + `error`, new `job_batch_jobs` table |
+| `jobs` / `failed_jobs` / `job_batches` migrations | `laravel::queue::tables!();` in the jobs migration | Rust schema differs: `timestamp` columns, `failed_jobs.job_id` + `error`, new `job_batch_jobs` table; 0.2.0 indexes `jobs (queue, id)` |
 | `Queue::fake()` | `queue::fake()` → `assert_pushed::<J>()`, `assert_pushed_times`, `assert_pushed_where` | |
 
 **Cutover rule: drain the PHP queue before switching workers.** The docs say nothing about reading PHP-pushed jobs. Rust resolves jobs by the name stored in the payload (the module path like `app::jobs::ProcessPodcast`, or `#[job(name = "..")]`) and deserializes fields with serde. PHP payloads hold `serialize()`d command objects, so Rust workers cannot run them. Stop PHP dispatching, run `php artisan queue:work --stop-when-empty`, and handle `failed_jobs` (retry or export them) in PHP. Then recreate the queue tables with the Rust migration and start `queue:work` on Rust. Do not point both workers at the same `jobs` table or Redis queue.
@@ -61,8 +61,12 @@ Checked against the laravel-rust 0.1.4 docs (`queues.md`, `mail.md`, `events.md`
 
 | PHP | Laravel Rust | Notes |
 | --- | --- | --- |
-| `#[ObservedBy(ChirpObserver::class)]` / `Chirp::observe(..)` with `created()` | No model events in 0.1.4: run the observer's code in the handler, right after `create!` | Factories and seeders no longer trigger it; port a test that uses the factory as an HTTP test instead (verified) |
-| Observer sending a notification to everyone else | `notification::to(&others).queue(ChirpCreated { chirp }).await?` with `others = User::query().filter(User::id.ne(user.id)).get().await?` | Load the relations the mail needs first (`.with(Chirp::creator)`): channel methods are sync (verified) |
+| `#[ObservedBy(ChirpObserver::class)]` / `Chirp::observe(..)` with `created()` | `#[listener] pub async fn notify_other_users(event: Event<Created<Chirp>>) -> laravel::Result<()>` in `src/listeners`; the model is `event.model` | Factories trigger it like PHP, so the PHP factory test ports as-is (verified) |
+| `updated()` / `deleted()` | `Event<Updated<M>>` (with `event.changes`) / `Event<Deleted<M>>` | `#[listener(queued)]` can't take `Deleted` (docs) |
+| `creating()` / `updating()` / `deleting()` | Model hooks (`models.md#hooks`) | Docs only |
+| `saving`, `saved`, `retrieved`, `restored`, `forceDeleted` | No event; split `saving`/`saved` into the creating/updating or Created/Updated pair | No soft deletes, so no restore events |
+| `use WithoutModelEvents` in a seeder | `#[seeder(without_events)]`; one-off: `.quietly()`, `delete_quietly()`, `model::without_events(async { .. })` | (verified: seeder test asserts nothing sent) |
+| Observer sending a notification to everyone else | `notification::to(&others).queue(ChirpCreated { chirp }).await?` with `others = User::query().filter(User::id.ne(chirp.creator_id)).get().await?` | Reload with the relations the mail needs first (`.with(Chirp::creator)`): channel methods are sync (verified) |
 
 ## Events and listeners
 

@@ -1,5 +1,5 @@
 //! Scores each inventory item green / yellow / red. Green only for mappings verified against
-//! laravel-rust 0.1.4 docs or the spike; anything unknown is yellow (needs a human) or red (no mapping).
+//! laravel-rust 0.1.4–0.2.0 docs or the spike; anything unknown is yellow (needs a human) or red (no mapping).
 
 use std::fs;
 use std::path::Path;
@@ -55,7 +55,7 @@ fn score(section: &str, item: &Value) -> (&'static str, String) {
         "tests" => ("green", "port as #[laravel::test]; doubles as a parity check".into()),
         "notifications" => notification(item),
         "mail" => ("green", "#[derive(Mailable)] with a view extending laravel::mail.message (verified: chirper-tdd)".into()),
-        "observers" => ("yellow", "no model events in Laravel Rust 0.1.4: run the observer's code after the create!/update! call, or dispatch an event there".into()),
+        "observers" => ("green", "created/updated/deleted → #[listener] on Event<Created|Updated|Deleted<M>>; creating/updating/deleting → model hooks; saving, retrieved, restored have no event (verified: chirper-tdd)".into()),
         "policies" => ("green", "#[policy] impl in the model file".into()),
         _ => ("yellow", "no reference mapping verified yet".into()),
     }
@@ -283,6 +283,13 @@ mod tests {
         assert_eq!(package(&json!({"name": "spatie/laravel-permission", "dev": false})).0, "red");
         assert_eq!(package(&json!({"name": "pestphp/pest", "dev": true})).0, "green");
         assert_eq!(package(&json!({"name": "livewire/livewire", "dev": false})).0, "red");
+    }
+
+    #[test]
+    fn observers_map_to_model_event_listeners() {
+        let (status, reason) = score("observers", &json!({"id": "observer:ChirpObserver"}));
+        assert_eq!(status, "green");
+        assert!(reason.contains("#[listener]"));
     }
 
     #[test]

@@ -27,6 +27,7 @@ Checked against the laravel-rust 0.1.4 docs (`docs/inertia.md`, `routing.md`, `u
 | `->when($cond, ..)` on a prop | `.when(condition, \|prop\| ..)` | |
 | Partial reloads (`only` / `except`) | Handled by the middleware; no handler change | Test with `reload_only(&[..])` / `reload_except(&[..])` |
 | `$request->validate([..])` / FormRequest → `errors` prop | `Valid<T>` or `request.validate::<T>().await?` | Failure redirects back and fills `errors` |
+| Error bags: `errorBag` on `useForm` / `<Form>` | `#[validate(.., form = "login")]` on the input struct; the page gets `errors.login.email`, and `<Form errorBag="login">` scopes `errors` to it. Several forms of one type on a page: a hidden `_form` field names each | Docs (validation.md, Inertia) |
 | `throw ValidationException::withMessages([..])` | `invalid!(name => "..")` | `use laravel::validation::invalid` |
 | `Inertia::flash('toast', ..)` (v3) | `inertia::flash("toast", "..")?` / `.flash(..)` on `render` / `inertia.flash(..).back()` (`Inertia` handler arg) | Lands in `page.flash`, not props |
 | `redirect()->with('success', ..)` + `'flash' => [...]` in `share()` | `Redirect::back().with("success", "..")` + `success => request.session()?.get::<String>("success")` in `share` | Ping CRM style; arrives as a prop. Or switch to `inertia::flash` (then the page reads `usePage().flash` — frontend change) |
@@ -40,7 +41,7 @@ Checked against the laravel-rust 0.1.4 docs (`docs/inertia.md`, `routing.md`, `u
 | `$response->assertInertia(fn (Assert $page) => $page->component(..)->has(..)->where(..))` | `.assert_inertia().component(..).has(..).equals(..)` | `component()` checks the page file exists; `scope`/`first`/`each` + `etc()` |
 | `$request->header('X-Inertia-Purpose') === 'prefetch'` | `request.prefetch()` | |
 
-Unmapped → `PORT-TODO` (yellow): `Inertia::share()` called outside the middleware (e.g. in a service provider or controller), `Inertia::deepMerge`, merge modifiers like `matchOn` / `prepend`, validation error bags (`errorBag`), `config/inertia.php` options other than SSR / history encryption, Ziggy / Wayfinder JS route helpers.
+Unmapped → `PORT-TODO` (yellow): `Inertia::share()` called outside the middleware (e.g. in a service provider or controller), `Inertia::deepMerge`, merge modifiers like `matchOn` / `prepend`, `config/inertia.php` options other than SSR / history encryption, Ziggy / Wayfinder JS route helpers.
 
 Notes:
 - PHP `Inertia::lazy` (v1) means "only on partial reload"; Rust `inertia::lazy` means "evaluate when rendered" (like a PHP shared closure). Map PHP `lazy` → Rust `optional`.

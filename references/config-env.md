@@ -17,6 +17,7 @@ Checked against the laravel-rust 0.1.4 docs (configuration, deployment, database
 | `DB_CONNECTION` | `DB_CONNECTION` | Connection name (default `postgres`) |
 | `DB_HOST/PORT/DATABASE/USERNAME/PASSWORD` | `DATABASE_URL` | One URL; scheme picks driver: `postgres://`, `mysql://`, `mariadb://`, `sqlite:`. MariaDB must use `mariadb://` (traps #7). Single-quote a URL containing `$` |
 | `DB_URL` | `DATABASE_URL` | |
+| — | `DB_STICKY` | 0.2.0+: on by default. After a write, the rest of that request, job or command reads from the writer (PHP's `sticky` option, which defaults to off). `DB_STICKY=false` to turn it off |
 | — | `DB_MAX_CONNECTIONS`, `DB_TIME_PRECISION` | Pool size (default 10); fractional-second digits 0-6 (default 6) |
 | `CACHE_STORE` | `CACHE_STORE` | `memory` (unset default), `database`, `redis`, `failover`, `discard`. No `file`/`memcached`/`array` store |
 | `CACHE_PREFIX` | `CACHE_PREFIX` | |

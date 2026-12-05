@@ -27,3 +27,4 @@
 
 Relations are never lazy: reading an unloaded one panics → 500 naming the fix (`add .with(Chirp::user)`). Use `.with(..)`, `is_loaded()`, `try_loaded()`.
 PHP-written MariaDB timestamps read correctly into `Timestamp`.
+From 0.2.0 a zero `Decimal` keeps its scale: `DECIMAL(10,2)` zero serializes as `"0.00"` (PHP's `decimal:2` cast also gives `"0.00"`; 0.1.x gave `"0"`).

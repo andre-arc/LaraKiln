@@ -72,7 +72,7 @@ Route parity proves the URLs exist, not that they behave the same; the ported te
 
 ## What the colours mean
 
-- **Green:** a mapping verified against the Laravel Rust 0.1.4 docs or the spike.
+- **Green:** a mapping verified against the Laravel Rust docs (0.1.4–0.2.0) or the spike.
 - **Yellow:** portable, but a person must decide or write it by hand (closure routes, custom middleware, unverified rules or Blade directives, runtime-built validation, Sanctum tokens, `Crypt::encrypt` values).
 - **Red:** no mapping: Livewire, Filament, Nova, or a package not in `references/packages.md`. Nova is never ported (commercial, closed source): tell the user to keep it in PHP under their own licence.
 

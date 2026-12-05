@@ -8,7 +8,7 @@
 4. **Route names don't exist in Rust.** `route('chirps.edit')` becomes a handler path (`route!(chirps::edit, ..)` / `route("chirps::edit", ..)`). Keep a name → handler table from both `route:list --json` outputs.
 5. **Template dates render in UTC** unless `tz=".."` is passed; PHP used `APP_TIMEZONE`.
 6. **`auth()` isn't available in templates** — pass what the view needs from the handler.
-7. **No model observers or model events (0.1.4).** `#[ObservedBy]`, `booted()` hooks and `Model::created(..)` don't exist. Move the code into the handler after `create!`/`update!`; seeders and factories then skip it.
+7. **Observers become listeners, and they run after commit.** Model events exist (`Created<M>`, `Updated<M>`, `Deleted<M>` from `laravel::model`, since 0.1.4), but there's no observer class: each observer method is a `#[listener]`. Listeners wait for the surrounding transaction to commit (factories run in one) — use `#[listener(at_dispatch)]` if the listener's writes must roll back with it. Bulk `insert`/`upsert`/query updates fire nothing; PHP's `WithoutModelEvents` is `#[seeder(without_events)]`.
 8. **`acting_as(&user)` uses the struct you pass.** After a request changes the user (verifies the email, renames them), re-fetch it before the next `acting_as`, or the handler sees the old values.
 9. **A paginator in a template is an object.** Loop over `paginator.data`, not the paginator.
 10. **`EmailVerification::verify()` sets `email_verified_at` again** on a verified user. Keep PHP's `hasVerifiedEmail()` early return.

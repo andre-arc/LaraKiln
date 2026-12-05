@@ -13,3 +13,4 @@
 9. **A paginator in a template is an object.** Loop over `paginator.data`, not the paginator.
 10. **`EmailVerification::verify()` sets `email_verified_at` again** on a verified user. Keep PHP's `hasVerifiedEmail()` early return.
 11. **MariaDB needs a `mariadb://` URL** (feature `database-mysql`) so the query builder emits MariaDB SQL.
+12. **Framework tables store times differently.** PHP keeps `sessions.last_activity`, `cache(_locks).expiration`, `jobs.reserved_at/available_at/created_at` and `job_batches` times as integer Unix seconds; Laravel Rust's drivers write timestamps there. A literal port fails on the first insert ("Out of range value for column `last_activity`"). Use the skeleton's tables or `table.timestamp(..)` (codegen does this). Ported tests don't catch it unless they use the database driver; run the release build once before cutover.

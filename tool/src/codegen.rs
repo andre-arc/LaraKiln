@@ -677,7 +677,7 @@ fn rust_migrations(php: &Path, rust: &Path) -> (Vec<(String, String)>, Vec<Strin
                     let rest = &up[c.get(0).unwrap().end()..];
                     let Some(body) = rest.find('{').and_then(|b| balanced(&rest[b..], '{', '}')) else { continue };
                     let lines: Vec<String> = body.trim_start_matches('{').trim_end_matches('}').split(';')
-                        .map(str::trim).filter(|l| !l.is_empty()).map(|l| format!("            {}", column_stmt(l))).collect();
+                        .map(str::trim).filter(|l| !l.is_empty()).map(|l| format!("            {}", framework_time(table, column_stmt(l)))).collect();
                     let verb = if kind == "create" { "create" } else { "alter" };
                     steps.push(format!("    tx.schema()\n        .{verb}(\"{table}\", |table| {{\n{}\n        }})\n        .await?;\n", lines.join("\n")));
                 }
@@ -700,6 +700,23 @@ fn rust_migrations(php: &Path, rust: &Path) -> (Vec<(String, String)>, Vec<Strin
 }
 
 /// `$table->string('email', 100)->nullable()->unique()` → `table.string("email").length(100).nullable().unique();`
+/// PHP keeps the framework tables' times as integer Unix seconds; Laravel Rust's session, cache and queue drivers
+/// write timestamps there, so a literal port fails on the first insert ("Out of range value for column").
+fn framework_time(table: &str, stmt: String) -> String {
+    let cols: &[&str] = match table {
+        "sessions" => &["last_activity"],
+        "cache" | "cache_locks" => &["expiration"],
+        "jobs" => &["reserved_at", "available_at", "created_at"],
+        "job_batches" => &["created_at", "cancelled_at", "finished_at"],
+        _ => return stmt,
+    };
+    let int = Regex::new(r#"^table\.\w*integer\("(\w+)"\)(\.unsigned\(\))?"#).unwrap();
+    match int.captures(&stmt) {
+        Some(c) if cols.contains(&&c[1]) => int.replace(&stmt, "table.timestamp(\"$1\")").into_owned(),
+        _ => stmt,
+    }
+}
+
 fn column_stmt(php: &str) -> String {
     let todo = || format!("// PORT-TODO: {php};");
     let Some(chain) = php.strip_prefix("$table->") else { return todo() };
@@ -1523,6 +1540,9 @@ mod tests {
         assert!(column_stmt("$table->foreign('x_id')").starts_with("// PORT-TODO"));
         assert_eq!(column_stmt("$table->foreignIdFor(User::class, 'creator_id')->constrained()"), "table.foreign_id(\"creator_id\").references(\"users\");");
         assert_eq!(column_stmt("$table->foreignIdFor(User::class)->constrained()"), "table.foreign_id(\"user_id\").references(\"users\");");
+        assert_eq!(framework_time("sessions", column_stmt("$table->integer('last_activity')->index()")), "table.timestamp(\"last_activity\").index();");
+        assert_eq!(framework_time("jobs", column_stmt("$table->unsignedInteger('available_at')")), "table.timestamp(\"available_at\");");
+        assert_eq!(framework_time("chirps", column_stmt("$table->integer('likes')")), "table.integer(\"likes\");");
     }
 
     #[test]

@@ -51,8 +51,8 @@ fn audits_and_scores_chirper() {
     assert!(!parity.status.success());
     assert!(String::from_utf8_lossy(&parity.stderr).contains("no PHP routes"));
 
-    // Codegen into a stand-in Rust app (Cargo.toml + src/); the compile check is done against a real
-    // skeleton by hand, since `laravel new` isn't available in CI.
+    // Codegen into a stand-in Rust app (Cargo.toml + src/). CI's `codegen-compile` job builds the
+    // generated code inside Laravel's real Rust skeleton (.github/scripts/codegen-compile.sh).
     let rust = std::env::temp_dir().join(format!("larakiln-chirper-rs-{}", std::process::id()));
     let not_rust = larakiln(&["codegen", out_s, "--rust", std::env::temp_dir().to_str().unwrap()]);
     assert!(!not_rust.status.success(), "must refuse a directory that isn't a Rust app");
@@ -63,11 +63,12 @@ fn audits_and_scores_chirper() {
     assert!(generated.status.success(), "{}", String::from_utf8_lossy(&generated.stderr));
     let read = |f: &str| std::fs::read_to_string(rust.join(f)).unwrap_or_else(|_| panic!("{f} not written"));
     let chirp = read("src/models/chirp.rs");
-    assert!(chirp.contains("pub id: i64,") && chirp.contains("pub message: String,") && chirp.contains("BelongsTo<User>"), "{chirp}");
+    assert!(chirp.contains("pub id: u64,") && chirp.contains("pub message: String,") && chirp.contains("BelongsTo<User>"), "{chirp}");
     assert_eq!(read("src/models/user.rs"), "// mine\n", "existing files are never overwritten");
     assert!(read("resources/views/chirps/index.html").contains("{% for chirp in chirps %}"));
     let report = read("larakiln-codegen.md");
     assert!(report.contains("pub use chirp::Chirp;") && !report.contains("pub use user::User;"), "{report}");
+    assert!(!report.contains("handlers/mod.rs"), "no routes, so no handler wiring: {report}");
 
     let _ = std::fs::remove_dir_all(rust);
     let _ = std::fs::remove_file(out);

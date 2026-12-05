@@ -239,7 +239,7 @@ impl Models {
         let casts = &m["casts"];
         let columns = self.tables.get(table);
         match columns {
-            None => body += &format!("    pub id: i64,\n    // PORT-TODO: no `Schema::create('{table}')` found in database/migrations; add the columns by hand (`php artisan db:table {table} --json`).\n"),
+            None => body += &format!("    pub id: u64,\n    // PORT-TODO: no `Schema::create('{table}')` found in database/migrations; add the columns by hand (`php artisan db:table {table} --json`).\n"),
             Some(cols) => {
                 for c in cols {
                     let mut ty = c.ty.clone();
@@ -475,7 +475,9 @@ fn apply(cols: &mut Vec<Column>, stmt: &str) {
     let col = |name: &str, ty: &str, nullable: bool| Column { name: name.into(), ty: ty.into(), nullable, note: None, default };
     let first = names.first().cloned();
     let ty = match method {
-        "id" | "bigIncrements" | "foreignId" | "unsignedBigInteger" | "bigInteger" => "i64",
+        // PHP's id()/foreignId() are UNSIGNED BIGINT, and Laravel Rust's skeleton keys are u64 since Dec 2, 2026.
+        "id" | "bigIncrements" | "foreignId" | "unsignedBigInteger" => "u64",
+        "bigInteger" => "i64",
         "increments" | "integer" | "unsignedInteger" | "mediumInteger" | "smallInteger" | "tinyInteger" | "unsignedSmallInteger" | "unsignedTinyInteger" | "unsignedMediumInteger" | "year" => "i32",
         "string" | "char" | "text" | "mediumText" | "longText" | "tinyText" | "uuid" | "ulid" | "enum" | "ipAddress" | "macAddress" | "set" => "String",
         "boolean" => "bool",
@@ -489,7 +491,7 @@ fn apply(cols: &mut Vec<Column>, stmt: &str) {
         "foreignIdFor" => {
             let class = args.split("::class").next().unwrap_or("").trim();
             let name = first.clone().unwrap_or_else(|| format!("{}_id", snake(class_basename(class))));
-            cols.push(col(&name, "i64", nullable));
+            cols.push(col(&name, "u64", nullable));
             return;
         }
         "timestamps" | "timestampsTz" | "nullableTimestamps" => {
@@ -512,7 +514,7 @@ fn apply(cols: &mut Vec<Column>, stmt: &str) {
             let base = first.unwrap_or_default();
             let n = method == "nullableMorphs";
             cols.push(col(&format!("{base}_type"), "String", n));
-            cols.push(col(&format!("{base}_id"), if method == "morphs" || n { "i64" } else { "String" }, n));
+            cols.push(col(&format!("{base}_id"), if method == "morphs" || n { "u64" } else { "String" }, n));
             return;
         }
         "dropColumn" => {
@@ -1075,7 +1077,9 @@ fn handlers(inv: &Value, models: &Models) -> (Vec<(String, String)>, String, Has
 
     let mut wiring = String::new();
     let mods: String = by_module.keys().map(|m| format!("pub mod {m};\n")).collect();
-    wiring += &format!("**`src/http/handlers/mod.rs`**: add\n\n```rust\n{mods}```\n\n");
+    if !mods.is_empty() {
+        wiring += &format!("**`src/http/handlers/mod.rs`**: add\n\n```rust\n{mods}```\n\n");
+    }
     for (file, api) in [("ported", false), ("ported_api", true)] {
         let list: Vec<&Handler> = table.iter().filter(|h| h.api == api).collect();
         if list.is_empty() {
@@ -1434,7 +1438,7 @@ mod tests {
             apply(&mut cols, s);
         }
         let got: Vec<(String, String, bool)> = cols.into_iter().map(|c| (c.name, c.ty, c.nullable)).collect();
-        let want = [("id", "i64", false), ("user_id", "i64", false), ("message", "String", false), ("seen_at", "Timestamp", true), ("created_at", "Timestamp", false), ("updated_at", "Timestamp", false), ("remember_token", "RememberToken", true)];
+        let want = [("id", "u64", false), ("user_id", "u64", false), ("message", "String", false), ("seen_at", "Timestamp", true), ("created_at", "Timestamp", false), ("updated_at", "Timestamp", false), ("remember_token", "RememberToken", true)];
         assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b.to_string(), c)));
     }
 

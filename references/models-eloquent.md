@@ -2,7 +2,8 @@
 
 | PHP | Rust |
 | --- | --- |
-| `class Chirp extends Model` | `#[model] pub struct Chirp { pub id: i64, pub user_id: i64, pub message: String, pub created_at: Timestamp, pub updated_at: Timestamp, .. }` |
+| `class Chirp extends Model` | `#[model] pub struct Chirp { pub id: u64, pub user_id: u64, pub message: String, pub created_at: Timestamp, pub updated_at: Timestamp, .. }` |
+| `$table->id()`, `foreignId(..)` (UNSIGNED BIGINT) | `u64`: the skeleton's `User.id` is `u64` since Dec 2, 2026 (laravel/rust #129). Apps made before that have `i64`; a foreign key must match its key's type exactly or it won't compile. `increments()` stays `i32` (verified: Ping CRM) |
 | `belongsTo(User::class)` | `#[belongs_to] pub user: BelongsTo<User>` (foreign key from field name + `_id`) |
 | Non-default FK, e.g. Sanctum `tokenable_id` | `#[belongs_to(foreign_key = "tokenable_id")]` |
 | Nullable FK | `BelongsTo<Option<User>>` |

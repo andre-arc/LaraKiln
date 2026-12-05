@@ -1,0 +1,122 @@
+[
+ {
+  "domain": null,
+  "method": "GET|HEAD",
+  "uri": "/",
+  "name": null,
+  "action": "Closure",
+  "middleware": [
+   "web"
+  ],
+  "path": "routes/web.php:6"
+ },
+ {
+  "domain": null,
+  "method": "GET|HEAD",
+  "uri": "chirps",
+  "name": "chirps.index",
+  "action": "App\\Http\\Controllers\\ChirpController@index",
+  "middleware": [
+   "web",
+   "Illuminate\\Auth\\Middleware\\Authenticate"
+  ],
+  "path": null
+ },
+ {
+  "domain": null,
+  "method": "POST",
+  "uri": "chirps",
+  "name": "chirps.store",
+  "action": "App\\Http\\Controllers\\ChirpController@store",
+  "middleware": [
+   "web",
+   "Illuminate\\Auth\\Middleware\\Authenticate"
+  ],
+  "path": null
+ },
+ {
+  "domain": null,
+  "method": "PUT|PATCH",
+  "uri": "chirps/{chirp}",
+  "name": "chirps.update",
+  "action": "App\\Http\\Controllers\\ChirpController@update",
+  "middleware": [
+   "web",
+   "Illuminate\\Auth\\Middleware\\Authenticate"
+  ],
+  "path": null
+ },
+ {
+  "domain": null,
+  "method": "DELETE",
+  "uri": "chirps/{chirp}",
+  "name": "chirps.destroy",
+  "action": "App\\Http\\Controllers\\ChirpController@destroy",
+  "middleware": [
+   "web",
+   "Illuminate\\Auth\\Middleware\\Authenticate"
+  ],
+  "path": null
+ },
+ {
+  "domain": null,
+  "method": "GET|HEAD",
+  "uri": "chirps/{chirp}/edit",
+  "name": "chirps.edit",
+  "action": "App\\Http\\Controllers\\ChirpController@edit",
+  "middleware": [
+   "web",
+   "Illuminate\\Auth\\Middleware\\Authenticate"
+  ],
+  "path": null
+ },
+ {
+  "domain": null,
+  "method": "GET|HEAD",
+  "uri": "login",
+  "name": "login",
+  "action": "Closure",
+  "middleware": [
+   "web"
+  ],
+  "path": "routes/web.php:11"
+ },
+ {
+  "domain": null,
+  "method": "GET|HEAD",
+  "uri": "sanctum/csrf-cookie",
+  "name": "sanctum.csrf-cookie",
+  "action": "Laravel\\Sanctum\\Http\\Controllers\\CsrfCookieController@show",
+  "middleware": [
+   "web"
+  ],
+  "path": null
+ },
+ {
+  "domain": null,
+  "method": "GET|HEAD",
+  "uri": "storage/{path}",
+  "name": "storage.local",
+  "action": "Closure",
+  "middleware": [],
+  "path": "vendor/laravel/framework/src/Illuminate/Filesystem/FilesystemServiceProvider.php:111"
+ },
+ {
+  "domain": null,
+  "method": "PUT",
+  "uri": "storage/{path}",
+  "name": "storage.local.upload",
+  "action": "Closure",
+  "middleware": [],
+  "path": "vendor/laravel/framework/src/Illuminate/Filesystem/FilesystemServiceProvider.php:119"
+ },
+ {
+  "domain": null,
+  "method": "GET|HEAD",
+  "uri": "up",
+  "name": null,
+  "action": "Illuminate\\Foundation\\Http\\HealthCheck",
+  "middleware": [],
+  "path": null
+ }
+]

@@ -1,5 +1,9 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1" # weekly: catches Laravel Rust skeleton and crate changes that break codegen
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -13,3 +17,23 @@ jobs:
           components: clippy
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+
+  # Generate the Chirper fixture into Laravel's real Rust skeleton, wire it up, and build it.
+  codegen-compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: git clone --depth 1 -b 0.x https://github.com/laravel/rust.git skeleton
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            tool
+            skeleton
+      - run: cargo build --release --locked
+        working-directory: tool
+      - run: .github/scripts/codegen-compile.sh "$PWD/tool/target/release/larakiln" "$PWD/skeleton"
+      - run: cargo build --locked
+        working-directory: skeleton
+        env:
+          CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/skeleton/target # its config puts it under ~/.cargo, which isn't cached

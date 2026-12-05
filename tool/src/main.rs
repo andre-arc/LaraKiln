@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-/// Port Laravel PHP apps to Laravel Rust.
+/// Port Laravel PHP apps to a new Laravel runtime (Laravel Rust today) and check nothing was lost.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -45,7 +45,7 @@ enum Command {
         #[arg(long, default_value = "PORTING.md")]
         out: PathBuf,
     },
-    /// Write models, input structs, handler stubs, routes and Jinja views into a Laravel Rust app.
+    /// Write models, policies, factories, migrations, input structs, handler stubs, routes and Jinja views into a Laravel Rust app.
     /// Never overwrites; PORT-TODO marks what's left; wiring steps go to larakiln-codegen.md.
     Codegen {
         #[arg(default_value = "inventory.json")]

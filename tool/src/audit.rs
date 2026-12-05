@@ -76,7 +76,10 @@ fn routes(app: &Path, php: &str) -> Result<Vec<Value>, String> {
         let err = String::from_utf8_lossy(&output.stderr);
         return Err(format!("`{php} artisan route:list --json` failed: {}", err.lines().last().unwrap_or("")));
     }
-    let list: Vec<Value> = serde_json::from_slice(&output.stdout).map_err(|e| format!("route:list JSON: {e}"))?;
+    // PHP may print deprecation notices on stdout before the JSON (PHP 8.5 with older Laravel configs).
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json = stdout.find("\n[").map_or(stdout.as_ref(), |i| &stdout[i + 1..]);
+    let list: Vec<Value> = serde_json::from_str(json.trim()).map_err(|e| format!("route:list JSON: {e}"))?;
 
     Ok(list
         .into_iter()

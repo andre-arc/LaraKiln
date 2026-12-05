@@ -152,12 +152,15 @@ struct Column {
     ty: String,
     nullable: bool,
     note: Option<String>,
+    /// `->default(..)` or `->useCurrent()`: inserts may leave it out.
+    default: bool,
 }
 
 struct Models {
     /// model name → (inventory item, table)
     list: Vec<(String, Value, String)>,
     tables: HashMap<String, Vec<Column>>,
+    php: PathBuf,
 }
 
 impl Models {
@@ -167,7 +170,7 @@ impl Models {
             let table = m["table"].as_str().map(String::from).unwrap_or_else(|| plural(&snake(&name)));
             (name, m.clone(), table)
         }).collect();
-        let mut models = Models { list, tables: migrations(php) };
+        let mut models = Models { list, tables: migrations(php), php: php.to_path_buf() };
         models.match_key_types();
         models
     }
@@ -326,9 +329,102 @@ impl Models {
                 head += &format!("use {u};\n");
             }
         }
-        let table_attr = if *table == plural(&snake(name)) { "#[model]".to_string() } else { format!("#[model(table = \"{table}\")]") };
-        format!("{head}\n{table_attr}\npub struct {name} {{\n{body}}}\n")
+        let mut table_attr = if *table == plural(&snake(name)) { "#[model]".to_string() } else { format!("#[model(table = \"{table}\")]") };
+        // `class User extends Authenticatable`: the model logs in.
+        let php_src = m["file"].as_str().and_then(|f| fs::read_to_string(self.php.join(f)).ok()).unwrap_or_default();
+        if php_src.contains("extends Authenticatable") {
+            table_attr += "\n#[derive(Authenticatable)]";
+            head = head.replacen("use laravel::model::", "use laravel::auth::Authenticatable;\nuse laravel::model::", 1);
+        }
+        let factory = self.factory(name, table);
+        if !factory.is_empty() {
+            head = head.replacen("use laravel::model::{", "use laravel::model::{Faker, IntoCreate, create, factory, ", 1);
+        }
+        format!("{head}\n{table_attr}\npub struct {name} {{\n{body}}}\n{factory}")
     }
+
+    /// `database/factories/{Name}Factory.php` → `#[factory(Name)]`. Faker calls map to Laravel Rust's `Faker`;
+    /// required columns the PHP factory leaves out get a PORT-TODO (Rust checks them at compile time).
+    fn factory(&self, name: &str, table: &str) -> String {
+        let Ok(src) = fs::read_to_string(self.php.join(format!("database/factories/{name}Factory.php"))) else { return String::new() };
+        let Some(def) = src.find("function definition").map(|i| &src[i..]) else { return String::new() };
+        let Some(body) = def.find("return").and_then(|i| def[i..].find('[').map(|j| &def[i + j..])).and_then(|b| balanced(b, '[', ']')) else { return String::new() };
+        let cols = self.tables.get(table).cloned().unwrap_or_default();
+        let (mut fields, mut set) = (Vec::new(), BTreeSet::new());
+        for pair in split_args(&body[1..body.len() - 1]) {
+            let Some((k, v)) = pair.split_once("=>") else { continue };
+            let key = unquote(k);
+            let v = v.trim();
+            let rust = faker_value(v);
+            match rust {
+                Some(r) if key.ends_with("_id") && r.ends_with("::factory()") => {
+                    fields.push(format!("            {}: {r},", key.trim_end_matches("_id")));
+                    set.insert(key);
+                }
+                Some(r) => {
+                    fields.push(format!("            {key}: {r},"));
+                    set.insert(key);
+                }
+                None => fields.push(format!("            // PORT-TODO: {key} => {v}")),
+            }
+        }
+        for c in &cols {
+            let auto = ["id", "created_at", "updated_at"].contains(&c.name.as_str()) || c.nullable || c.default;
+            if !auto && !set.contains(&c.name) {
+                let hint = c.name.strip_suffix("_id").map(|r| format!(" (for example `{r}: {}::factory()`)", studly(r))).unwrap_or_default();
+                fields.push(format!("            // PORT-TODO: `{}` is required but the PHP factory doesn't set it{hint}", c.name));
+            }
+        }
+        let states: Vec<String> = Regex::new(r"public function (\w+)\(").unwrap().captures_iter(&src)
+            .map(|c| c[1].to_string()).filter(|f| f != "definition" && f != "configure").collect();
+        let states = if states.is_empty() { String::new() } else { format!("\n// PORT-TODO: PHP factory states not ported: {}\n", states.join(", ")) };
+        format!(
+            "\n#[factory({name})]\npub struct {name}Factory;\n\nimpl {name}Factory {{\n    fn definition(fake: &mut Faker) -> impl IntoCreate<{name}> {{\n        create!({name} {{\n{}\n        }})\n    }}\n}}\n{states}",
+            fields.join("\n")
+        )
+    }
+}
+
+/// A PHP factory value → Rust, or None when it needs a person.
+fn faker_value(v: &str) -> Option<String> {
+    let v = v.trim();
+    if v.starts_with(['\'', '"']) {
+        return Some(format!("\"{}\"", unquote(v)));
+    }
+    if v == "true" || v == "false" || v.parse::<f64>().is_ok() {
+        return Some(v.to_string());
+    }
+    if v == "now()" {
+        return Some("laravel::now()".into());
+    }
+    if let Some(c) = Regex::new(r"^(\w+)::factory\(\)$").unwrap().captures(v) {
+        return Some(format!("{}::factory()", &c[1]));
+    }
+    // Hash::make('password'), bcrypt('password'), static::$password ??= Hash::make('password'): PasswordHash hashes a plain string.
+    if let Some(c) = Regex::new(r"(?:Hash::make|bcrypt)\(\s*'([^']*)'\s*\)").unwrap().captures(v) {
+        return Some(format!("\"{}\"", &c[1]));
+    }
+    if let Some(c) = Regex::new(r"^Str::random\((\d+)\)$").unwrap().captures(v) {
+        return Some(format!("fake.alphanumeric({})", &c[1]));
+    }
+    let c = Regex::new(r"^(?:\$this->faker|fake\(\))->(unique\(\)->)?(\w+)\(([^)]*)\)$").unwrap().captures(v)?;
+    let (unique, method, args) = (c.get(1).is_some(), &c[2], c[3].trim());
+    let rust = match method {
+        "firstName" | "lastName" | "name" | "userName" | "word" | "slug" | "sentence" | "paragraph" | "company" | "streetAddress" | "city" | "state"
+        | "country" | "countryCode" | "url" | "ipv4" | "ipv6" | "uuid" if args.is_empty() => format!("{}()", snake(method)),
+        "email" | "safeEmail" | "companyEmail" | "freeEmail" => "email()".into(),
+        "postcode" => "postal_code()".into(),
+        "phoneNumber" | "tollFreePhoneNumber" | "e164PhoneNumber" => "phone_number()".into(),
+        "text" => "paragraph()".into(),
+        "words" | "paragraphs" if args.parse::<u32>().is_ok() => format!("{method}({args})"),
+        "numberBetween" => {
+            let (a, b) = args.split_once(',')?;
+            format!("number({}..={})", a.trim(), b.trim())
+        }
+        "boolean" => format!("boolean({})", if args.is_empty() { "50" } else { args }),
+        _ => return None,
+    };
+    Some(format!("fake.{}{rust}", if unique { "unique()." } else { "" }))
 }
 
 /// Columns per table from `Schema::create` / `Schema::table` in the PHP migrations, in file order.
@@ -362,7 +458,8 @@ fn apply(cols: &mut Vec<Column>, stmt: &str) {
     let quoted = Regex::new(r#"['"]([^'"]+)['"]"#).unwrap();
     let names: Vec<String> = quoted.captures_iter(args).map(|q| q[1].to_string()).collect();
     let nullable = stmt.contains("->nullable(");
-    let col = |name: &str, ty: &str, nullable: bool| Column { name: name.into(), ty: ty.into(), nullable, note: None };
+    let default = stmt.contains("->default(") || stmt.contains("->useCurrent(");
+    let col = |name: &str, ty: &str, nullable: bool| Column { name: name.into(), ty: ty.into(), nullable, note: None, default };
     let first = names.first().cloned();
     let ty = match method {
         "id" | "bigIncrements" | "foreignId" | "unsignedBigInteger" | "bigInteger" => "i64",
@@ -518,7 +615,16 @@ fn rust_migrations(php: &Path, rust: &Path) -> (Vec<(String, String)>, Vec<Strin
     let existing: String = fs::read_dir(rust.join("database/migrations")).into_iter().flatten().filter_map(|e| e.ok())
         .filter(|e| e.path().extension().is_some_and(|x| x == "rs"))
         .filter_map(|e| fs::read_to_string(e.path()).ok()).collect();
-    let created = |t: &str| existing.contains(&format!(".create(\"{t}\""));
+    // The skeleton creates framework tables with macros (migrations.md).
+    let macros: &[(&str, &[&str])] = &[
+        ("cache::tables!", &["cache", "cache_locks"]),
+        ("queue::tables!", &["jobs", "failed_jobs", "job_batches", "job_batch_jobs"]),
+        ("session::table!", &["sessions"]),
+        ("feature::table!", &["features"]),
+    ];
+    let created = |t: &str| {
+        existing.contains(&format!(".create(\"{t}\"")) || macros.iter().any(|(m, ts)| existing.contains(m) && ts.contains(&t))
+    };
     let Ok(dir) = fs::read_dir(php.join("database/migrations")) else { return (vec![], vec![]) };
     let mut paths: Vec<PathBuf> = dir.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == "php")).collect();
     paths.sort();
@@ -1174,7 +1280,7 @@ mod tests {
 
     #[test]
     fn rules_become_validate_attributes() {
-        let models = Models { list: vec![("User".into(), json!({}), "users".into())], tables: HashMap::new() };
+        let models = Models { list: vec![("User".into(), json!({}), "users".into())], tables: HashMap::new(), php: PathBuf::new() };
         let req = json!({"id": "request:X#1", "rules": {
             "message": ["required", "string", "max:255"],
             "age": ["nullable", "integer", "min:18"],
@@ -1229,6 +1335,24 @@ mod tests {
     }
 
     #[test]
+    fn factory_values_map_to_faker() {
+        for (php, rust) in [
+            ("$this->faker->firstName()", Some("fake.first_name()")),
+            ("fake()->unique()->safeEmail()", Some("fake.unique().email()")),
+            ("$this->faker->tollFreePhoneNumber()", Some("fake.phone_number()")),
+            ("$this->faker->postcode()", Some("fake.postal_code()")),
+            ("$this->faker->numberBetween(1, 5)", Some("fake.number(1..=5)")),
+            ("'US'", Some("\"US\"")),
+            ("now()", Some("laravel::now()")),
+            ("User::factory()", Some("User::factory()")),
+            ("static::$password ??= Hash::make('password')", Some("\"password\"")),
+            ("$this->faker->dateTimeBetween('-1 year')", None),
+        ] {
+            assert_eq!(faker_value(php).as_deref(), rust, "{php}");
+        }
+    }
+
+    #[test]
     fn php_columns_become_schema_calls() {
         for (php, rust) in [
             ("$table->id()", "table.id();"),
@@ -1272,7 +1396,7 @@ mod tests {
 
     #[test]
     fn foreign_keys_take_their_keys_type() {
-        let col = |name: &str, ty: &str| Column { name: name.into(), ty: ty.into(), nullable: false, note: None };
+        let col = |name: &str, ty: &str| Column { name: name.into(), ty: ty.into(), nullable: false, note: None, default: false };
         let mut models = Models {
             list: vec![
                 ("Account".into(), json!({"relations": [{"name": "contacts", "related": "Contact", "type": "hasMany"}]}), "accounts".into()),
@@ -1284,6 +1408,7 @@ mod tests {
                 ("contacts".into(), vec![col("id", "i64"), col("account_id", "i64"), col("organization_id", "i64")]),
                 ("organizations".into(), vec![col("id", "i32")]),
             ]),
+            php: PathBuf::new(),
         };
         models.match_key_types();
         let ty = |c: &str| models.tables["contacts"].iter().find(|x| x.name == c).unwrap().ty.clone();

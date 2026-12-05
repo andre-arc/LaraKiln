@@ -20,6 +20,7 @@
 | `spatie/laravel-permission` | green | Official crate `spatie-laravel-permission` (Spatie). Reuses PHP's five tables as-is (don't re-run the create migration); put `#[model(table = "users", morph = "App\\Models\\User")]` on the account model so `model_type` matches PHP; register `service_provider::<User, Role>()`; `use spatie_permission::HasRoles` gives `assign_role`, `has_role`, `has_permission_to`, `give_permission_to`. PHP caches permissions: set `PERMISSION_PHP_CACHE_STORE` or call `forgetCachedPermissions()` after Rust writes (verified: PHP 6.25 ↔ crate 0.1.3 on laravel-rust 0.2.0, MariaDB, grants read and written both ways) |
 | Other `spatie/laravel-*` with an official crate (list below) | yellow | Official crate `spatie-laravel-*` exists; LaraKiln hasn't verified it. Read its README's PHP section first (medialibrary, for one, shares PHP v11's media table via `use_php_media_model`) |
 | `intervention/image` | yellow | No drop-in crate: write the resize function with `image` (image-rs), `jpeg-encoder` and `webp`; recipe below. Resize, crop, EXIF orientation and encoding verified against BookStack's `ImageResizer`; drawing, text and watermarks aren't mapped |
+| `league/commonmark` | yellow | `comrak` (kivikakk, gjtorikian): byte-identical HTML for the CommonMark core plus the table, task list and strikethrough extensions; recipe below. Custom renderers become `create_formatter!` overrides; other league extensions (autolink, footnotes, heading permalinks, front matter, smart punctuation, ...) aren't verified |
 | `laravel/sanctum` | yellow | No built-in API tokens; Sanctum-compatible guard in `auth-sessions.md` keeps existing tokens |
 | `tightenco/ziggy` | yellow | Frontend `route()` names become handler paths |
 | `laravel/chisel` | green | Install-time tool that strips starter-kit features; not used at runtime |
@@ -91,4 +92,70 @@ Call it inside `task::spawn_blocking` (it's CPU work), reading and writing throu
 - The `webp` crate builds Google's libwebp from C sources, so the build needs a C compiler (any Laravel Rust build machine has one).
 - Pixels aren't byte-identical (different resampling), so tests should compare dimensions and format, not bytes.
 
-Unmapped packages seen in the corpus (candidates for future rows, each needs a verified crate and a spike): `league/glide-symfony`, `dompdf/dompdf`, `knplabs/knp-snappy`, `league/commonmark`, `league/html-to-markdown`, `ezyang/htmlpurifier`, `bacon/bacon-qr-code`, `pragmarx/google2fa`, `onelogin/php-saml`, `league/oauth2-client`, `phpseclib/phpseclib`, `socialiteproviders/*`.
+## `league/commonmark` recipe (verified on 2.10)
+
+Ran BookStack's `MarkdownToHtml` setup (core + `TableExtension` + `TaskListExtension` + its custom strikethrough and list-item renderers, minus the theme hook) and the Rust code below on the 652 CommonMark 0.31.2 spec examples, 40 table/task-list/strikethrough/BookStack-content cases and 427 real Markdown files from the corpus's dependencies (2.6 MB): **all 1,119 outputs byte-identical** (Dec 5, 2026: league/commonmark 2.10.11, `comrak` 1.3.0).
+
+```toml
+comrak = { version = "1.3", default-features = false }
+```
+
+```rust
+use comrak::{Arena, create_formatter, html::{ChildRendering, format_node_default}, nodes::NodeValue, parse_document};
+use std::fmt::Write;
+
+// Only needed for BookStack's custom renderers: <s> instead of <del>, class="task-list-item" on task items.
+// The checkbox markup and its place inside the first paragraph are league's own, so keep those for any app.
+create_formatter!(LeagueHtml, {
+    NodeValue::Strikethrough(_) => |context, entering| {
+        context.write_str(if entering { "<s>" } else { "</s>" })?;
+    },
+    NodeValue::TaskItem(ref task) => |context, node, entering| {
+        if node.first_child().is_none() {
+            // league makes a task only when text follows the marker: "- [ ]" stays literal.
+            if entering {
+                context.cr()?;
+                write!(context, "<li>[{}]</li>", task.symbol.unwrap_or(' '))?;
+                context.lf()?;
+            }
+            return Ok(ChildRendering::Skip);
+        }
+        if entering {
+            context.cr()?;
+            context.write_str("<li class=\"task-list-item\">")?;
+        } else {
+            context.write_str("</li>")?;
+            context.lf()?;
+        }
+    },
+    NodeValue::Paragraph => |context, node, entering| {
+        let result = format_node_default(context, node, entering)?;
+        if entering && node.previous_sibling().is_none()
+            && let Some(NodeValue::TaskItem(task)) = node.parent().map(|p| p.data().value.clone())
+        {
+            context.write_str(if task.symbol.is_some() { "<input checked=\"\" disabled=\"\" type=\"checkbox\"> " } else { "<input disabled=\"\" type=\"checkbox\"> " })?;
+        }
+        return Ok(result);
+    },
+});
+
+pub fn markdown_to_html(markdown: &str) -> String {
+    let mut options = comrak::Options::default();
+    options.extension.table = true;         // TableExtension
+    options.extension.strikethrough = true; // StrikethroughExtension
+    options.extension.tasklist = true;      // TaskListExtension
+    options.render.r#unsafe = true;         // league's default html_input = 'allow', allow_unsafe_links = true
+    let arena = Arena::new();
+    let root = parse_document(&arena, markdown, &options);
+    let mut html = String::new();
+    LeagueHtml::format_document(root, &options, &mut html).expect("writing to a String can't fail");
+    html
+}
+```
+
+- **Without the formatter** (`comrak::markdown_to_html(md, &options)`), the core still matches all 652 spec examples; only extension output differs (`<del>`, `<input type="checkbox" disabled="" />` before the paragraph).
+- **Don't use `markdown::to_html`**, though the Laravel Rust docs' views example does: it escapes raw HTML (BookStack's callouts and `<details>` blocks become text) and differs on 76 of the 652 spec examples. With GFM and HTML allowed it still differs on 10, and it autolinks bare URLs, which league's core doesn't. `pulldown-cmark` differs on 22.
+- **Raw HTML passes through, as in PHP.** BookStack sanitizes the HTML afterwards; port that step too. league's `html_input => 'strip'`/`'escape'` and `allow_unsafe_links => false` have comrak options (`render.r#unsafe = false`, which writes `<!-- raw HTML omitted -->`) that LaraKiln hasn't compared.
+- Laravel's own `Str::markdown()` / `inlineMarkdown()` use league's GitHub-flavoured converter (autolinks and more): not compared yet.
+
+Unmapped packages seen in the corpus (candidates for future rows, each needs a verified crate and a spike): `league/glide-symfony`, `dompdf/dompdf`, `knplabs/knp-snappy`, `league/html-to-markdown`, `ezyang/htmlpurifier`, `bacon/bacon-qr-code`, `pragmarx/google2fa`, `onelogin/php-saml`, `league/oauth2-client`, `phpseclib/phpseclib`, `socialiteproviders/*`.

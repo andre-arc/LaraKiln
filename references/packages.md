@@ -19,6 +19,7 @@
 | `resend/resend-laravel` | green | Resend mailer (`RESEND_API_KEY`) |
 | `spatie/laravel-permission` | green | Official crate `spatie-laravel-permission` (Spatie). Reuses PHP's five tables as-is (don't re-run the create migration); put `#[model(table = "users", morph = "App\\Models\\User")]` on the account model so `model_type` matches PHP; register `service_provider::<User, Role>()`; `use spatie_permission::HasRoles` gives `assign_role`, `has_role`, `has_permission_to`, `give_permission_to`. PHP caches permissions: set `PERMISSION_PHP_CACHE_STORE` or call `forgetCachedPermissions()` after Rust writes (verified: PHP 6.25 ↔ crate 0.1.3 on laravel-rust 0.2.0, MariaDB, grants read and written both ways) |
 | Other `spatie/laravel-*` with an official crate (list below) | yellow | Official crate `spatie-laravel-*` exists; LaraKiln hasn't verified it. Read its README's PHP section first (medialibrary, for one, shares PHP v11's media table via `use_php_media_model`) |
+| `intervention/image` | yellow | No drop-in crate: write the resize function with `image` (image-rs), `jpeg-encoder` and `webp`; recipe below. Resize, crop, EXIF orientation and encoding verified against BookStack's `ImageResizer`; drawing, text and watermarks aren't mapped |
 | `laravel/sanctum` | yellow | No built-in API tokens; Sanctum-compatible guard in `auth-sessions.md` keeps existing tokens |
 | `tightenco/ziggy` | yellow | Frontend `route()` names become handler paths |
 | `laravel/chisel` | green | Install-time tool that strips starter-kit features; not used at runtime |
@@ -33,4 +34,61 @@ All owned on crates.io by `freekmurze` (some also by the `github:spatie:crates` 
 
 **Check the owner before mapping any crate.** crates.io already has dozens of unofficial `laravel-*` crates named after PHP packages (`laravel-permission`, `laravel-sanctum`, `laravel-pdf`, …) that aren't from those packages' authors. Look up `https://crates.io/api/v1/crates/<name>/owners`; map only to the package's own vendor (Spatie → `spatie-laravel-*`, owner `freekmurze`) or crates you've spiked.
 
-Unmapped packages seen in the corpus (candidates for future rows, each needs a verified crate and a spike): `league/glide-symfony`, `intervention/image`, `dompdf/dompdf`, `knplabs/knp-snappy`, `league/commonmark`, `league/html-to-markdown`, `ezyang/htmlpurifier`, `bacon/bacon-qr-code`, `pragmarx/google2fa`, `onelogin/php-saml`, `league/oauth2-client`, `phpseclib/phpseclib`, `socialiteproviders/*`.
+## `intervention/image` recipe (verified on v4)
+
+Ported BookStack's `ImageResizer::resizeImageData` and ran both on the same JPEG (with EXIF orientations 3 and 6), PNG with alpha, WebP and animated GIF files, for its five real calls (gallery `cover(150, 150)`, display `scaleDown(1680, null)`, favicon `cover(32, 32)` as PNG, icon and book cover `scaleDown`): dimensions, crop, orientation, output format and transparency matched in every case, and file sizes were within ~10% of GD's (Dec 5, 2026: Intervention 4.2 + GD on PHP 8.5, `image` 0.25.10, `jpeg-encoder` 0.7.1, `webp` 0.3.1).
+
+```toml
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+jpeg-encoder = "0.7"
+webp = { version = "0.3", default-features = false }
+```
+
+```rust
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, imageops::FilterType};
+use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
+use std::io::Cursor;
+
+/// keep_ratio = Intervention `scaleDown` (fit inside, never enlarge); else `cover` (crop to fill, enlarges small images).
+pub fn resize(data: &[u8], w: Option<u32>, h: Option<u32>, keep_ratio: bool, force_png: bool) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
+    let reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
+    let format = reader.format().ok_or_else(|| std::io::Error::other("unknown image format"))?;
+    let mut decoder = reader.into_decoder()?;
+    let orientation = decoder.orientation()?;
+    let mut img = DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(orientation); // EXIF; `orientate()` / BookStack's orientImageToOriginalExif
+    let img = if keep_ratio {
+        let (bw, bh) = (w.unwrap_or(u32::MAX), h.unwrap_or(u32::MAX));
+        if img.width() <= bw && img.height() <= bh { img } else { img.resize(bw, bh, FilterType::Triangle) }
+    } else {
+        img.resize_to_fill(w.or(h).unwrap(), h.or(w).unwrap(), FilterType::Triangle)
+    };
+    let mut out = Vec::new();
+    match if force_png { ImageFormat::Png } else { format } {
+        ImageFormat::Jpeg => {
+            let rgb = img.to_rgb8();
+            let mut enc = jpeg_encoder::Encoder::new(&mut out, 75);
+            enc.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_2_0);
+            enc.encode(&rgb, rgb.width() as u16, rgb.height() as u16, jpeg_encoder::ColorType::Rgb).map_err(std::io::Error::other)?;
+        }
+        ImageFormat::WebP => {
+            let rgba = img.to_rgba8();
+            out = webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height()).encode(75.0).to_vec();
+        }
+        ImageFormat::Png => img.write_with_encoder(PngEncoder::new_with_quality(&mut out, CompressionType::Best, PngFilter::Adaptive))?,
+        f => img.write_to(&mut Cursor::new(&mut out), f)?,
+    }
+    Ok(out)
+}
+```
+
+Call it inside `task::spawn_blocking` (it's CPU work), reading and writing through the storage disk. Things to keep from PHP:
+
+- **Don't use `image`'s own JPEG or WebP encoders.** Its JPEG encoder is fixed at 4:2:2 subsampling (~1.4× GD's size) and it only writes lossless WebP (20–30× bigger). Size matters when the app keeps the original if the resized file isn't smaller, as BookStack does: with `image`'s encoders that rule kept un-rotated originals the PHP app replaced.
+- **Quality 75** is Intervention's default for JPEG and WebP; pass the app's value if it sets one.
+- **GIFs come out as one frame**, as with GD. BookStack skips resizing animated images itself; port that check (`isAnimated`) as is.
+- PHP orients only when the `exif` extension is loaded; Rust always does. Check the PHP server has `exif` before comparing outputs.
+- The `webp` crate builds Google's libwebp from C sources, so the build needs a C compiler (any Laravel Rust build machine has one).
+- Pixels aren't byte-identical (different resampling), so tests should compare dimensions and format, not bytes.
+
+Unmapped packages seen in the corpus (candidates for future rows, each needs a verified crate and a spike): `league/glide-symfony`, `dompdf/dompdf`, `knplabs/knp-snappy`, `league/commonmark`, `league/html-to-markdown`, `ezyang/htmlpurifier`, `bacon/bacon-qr-code`, `pragmarx/google2fa`, `onelogin/php-saml`, `league/oauth2-client`, `phpseclib/phpseclib`, `socialiteproviders/*`.

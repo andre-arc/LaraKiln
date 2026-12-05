@@ -226,6 +226,7 @@ fn package(p: &Value) -> (&'static str, String) {
         n if n.strip_prefix("spatie/").is_some_and(|rest| SPATIE_CRATES.contains(&rest)) => {
             return ("yellow", format!("official crate spatie-{} (Spatie, owner freekmurze) exists, not verified by LaraKiln yet: check its PHP-compatibility docs", &n[7..]));
         }
+        "intervention/image" => ("yellow", "image + jpeg-encoder + webp crates: resize, crop, EXIF orientation and encoding verified (packages.md recipe, BookStack); drawing and text are not mapped"),
         "laravel/sanctum" => ("yellow", "no built-in API tokens; use the Sanctum-compatible guard"),
         "tightenco/ziggy" => ("yellow", "frontend route() helper: route names become handler paths"),
         "laravel/chisel" => ("green", "starter-kit install-time feature stripper; nothing runs at request time"),
@@ -302,6 +303,7 @@ mod tests {
         assert_eq!(package(&json!({"name": "spatie/laravel-permission", "dev": false})).0, "green");
         assert_eq!(package(&json!({"name": "spatie/laravel-medialibrary", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "spatie/laravel-not-a-crate", "dev": false})).0, "red");
+        assert_eq!(package(&json!({"name": "intervention/image", "dev": false})).0, "yellow");
     }
 
     #[test]

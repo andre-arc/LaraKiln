@@ -95,7 +95,7 @@ pub fn definition(component: &str, src: &str, names: &HashMap<String, String>, t
 
 /// One parsed `<x-..>` attribute: (name, Jinja value, needs a look).
 fn attributes(raw: &str, names: &HashMap<String, String>) -> Vec<(String, String, bool)> {
-    let attr = Regex::new(r#"([:@]?[\w\-.:]+)(?:=("[^"]*"|'[^']*'))?"#).unwrap();
+    let attr = Regex::new(r#"([:@]?[\w\-.:]+)(?:=("(?:\{\{.*?\}\}|[^"])*"|'[^']*'))?"#).unwrap();
     attr.captures_iter(raw).map(|c| {
         let name = c[1].to_string();
         match c.get(2) {
@@ -141,7 +141,8 @@ struct Frame {
 
 /// Usages, after the Blade pass. Returns the template and whether it calls `ui.*` macros.
 pub fn usages(src: &str, props: &Props, names: &HashMap<String, String>) -> (String, bool) {
-    let tag = Regex::new(r#"<(/?)x-([\w.\-:]+)((?:\s+[^\s=/>]+(?:=(?:"[^"]*"|'[^']*'))?)*)\s*(/?)>"#).unwrap();
+    // A double-quoted value may hold `{{ "text" }}`: blade_to_jinja has already turned `__('text')` into a string literal.
+    let tag = Regex::new(r#"<(/?)x-([\w.\-:]+)((?:\s+[^\s=/>]+(?:=(?:"(?:\{\{.*?\}\}|[^"])*"|'[^']*'))?)*)\s*(/?)>"#).unwrap();
     let mut stack: Vec<Frame> = Vec::new();
     let mut out = String::new();
     let mut used = false;
@@ -246,6 +247,11 @@ mod tests {
         assert!(out.contains(r#"{% call ui.primary_button(attrs={"class": "ms-3 " ~ (x)}) %}Log in{% endcall %}"#), "{out}");
         assert!(out.contains(r#"{% set trigger %}T{% endset %}{% call ui.dropdown(align="left", trigger=trigger) %}C{% endcall %}"#), "{out}");
         assert!(out.contains("no components/text-input.blade.php") && out.contains(r#"ui.text_input(attrs={"required": true})"#), "{out}");
+        // `__('Password')` arrives here already translated to `{{ "Password" }}` (Breeze's delete-user modal).
+        let (out, _) = usages("<x-input-label for=\"password\" value=\"{{ \"Password\" }}\" class=\"sr-only\" />\n<x-text-input\n    name=\"password\"\n    placeholder=\"{{ \"Password\" }}\"\n/>", &props, &names);
+        assert!(!out.contains("<x-"), "{out}");
+        assert!(out.contains(r#"ui.input_label(value=("Password"), attrs={"for": "password", "class": "sr-only"})"#), "{out}");
+        assert!(out.contains(r#""placeholder": ("Password")"#), "{out}");
     }
 
     #[test]

@@ -29,6 +29,7 @@ Verified on laravel-rust 0.1.4 (Chirper spike, Dec 2026). Views are `.html` file
 | `url('/x')` | `url("/x")` | |
 | `@include('partials.x')` | `{% include "partials.x" %}` | templates.md "Including views" |
 | `@vite('resources/js/app.js')` | `{{ vite("resources/js/app.js") }}` | |
+| `@vite(['resources/css/app.css', 'resources/js/app.js'])` on a Breeze/Blade app | `{{ vite("resources/css/app.css", "resources/js/app.js") }}`, with the PHP app's `package.json`, `vite.config.js`, `postcss.config.js`, `tailwind.config.js` (content → `./resources/views/**/*.html`) and `resources/js` replacing the skeleton's React setup; the build script also copies `public/build/manifest.json` to `public/build/.vite/manifest.json`, where Laravel Rust reads it | Leaving out `app.js` drops Alpine: dropdowns and modals stop working, and no HTTP test notices (verified: chirper-tdd in Chrome) |
 | `@inertia` / `@inertiaHead` (root view) | `{{ inertia }}` / `{{ inertia_head }}` in `resources/views/app.html` | The Rust skeleton ships this root view |
 | `session('status')` | `session("status")` | |
 | `{{ __('Save') }}`, `__("You're in")` | `{{ "Save" }}` | No lang files: the English text itself. Codegen does it |

@@ -1155,6 +1155,8 @@ fn views(inv: &Value, php: &Path, names: &HashMap<String, String>) -> Vec<(Strin
     let props: crate::components::Props = defs.iter().map(|(_, name, src)| (name["components.".len()..].to_string(), crate::components::props(src, names))).collect();
     let mut files: Vec<(String, String)> = pages.iter().map(|(file, name, src)| {
         let (jinja, used) = crate::components::usages(&blade_to_jinja(src, names), &props, names);
+        // A component tag usages() couldn't parse would render as an unknown, invisible element: flag it.
+        let jinja = Regex::new(r"<x-[\w.\-:]+").unwrap().replace_all(&jinja, "{# PORT-TODO: component tag not converted #}$0").into_owned();
         // Imports go after `{% extends %}`, which must come first.
         let jinja = if !used { jinja } else if let Some(rest) = jinja.strip_prefix('{').filter(|r| r.starts_with("% extends")) {
             let end = rest.find("%}").map_or(0, |e| e + 3);
@@ -1232,18 +1234,34 @@ pub(crate) fn expr(e: &str, names: &HashMap<String, String>) -> (String, bool) {
     s = format.replace_all(&s, "|date($1)").into_owned();
     s = s.replace("->diffForHumans()", "|for_humans");
     s = Regex::new(r"count\(\s*\$(\w+)\s*\)").unwrap().replace_all(&s, "$1|length").into_owned();
-    s = s.replace("->", ".").replace("===", "==").replace("!==", "!=").replace("&&", " and ").replace("||", " or ");
-    s = Regex::new(r"!([^=])").unwrap().replace_all(&s, "not $1").into_owned();
-    s = Regex::new(r"\bnull\b").unwrap().replace_all(&s, "none").into_owned();
-    s = Regex::new(r"\$(\w+)").unwrap().replace_all(&s, "$1").into_owned();
-    s = Regex::new(r"'([^'\x22]*)'").unwrap().replace_all(&s, "\"$1\"").into_owned();
-    s = Regex::new(r"\s+").unwrap().replace_all(&s, " ").trim().to_string();
+    // Operators are rewritten outside string literals only: `__('Thanks for signing up! Before…')` keeps its `!`.
+    let (not, null, var, space) = (Regex::new(r"!([^=])").unwrap(), Regex::new(r"\bnull\b").unwrap(), Regex::new(r"\$(\w+)").unwrap(), Regex::new(r"\s+").unwrap());
+    s = outside_strings(&s, |code| {
+        let c = code.replace("->", ".").replace("===", "==").replace("!==", "!=").replace("&&", " and ").replace("||", " or ");
+        let c = not.replace_all(&c, "not $1");
+        let c = null.replace_all(&c, "none");
+        let c = var.replace_all(&c, "$1");
+        space.replace_all(&c, " ").into_owned()
+    }).trim().to_string();
     let allowed = ["route", "old", "url", "csrf_field", "vite", "session", "error", "asset", "date"];
     let code = Regex::new(r#""[^"]*""#).unwrap().replace_all(&s, "\"\"").into_owned(); // checks ignore string contents
     let calls_ok = Regex::new(r"(\w+)\(").unwrap().captures_iter(&code).all(|c| allowed.contains(&&c[1]));
     let php_only = code.contains("??") || Regex::new(r"\((array|int|string|bool|float)\)").unwrap().is_match(&code);
     let todo = unknown_route || php_date_format || php_only || code.contains("::") || code.contains("this.") || !calls_ok;
     (s, todo)
+}
+
+/// Applies `f` to the code between string literals; single-quoted PHP strings become double-quoted Jinja strings.
+fn outside_strings(s: &str, f: impl Fn(&str) -> String) -> String {
+    let lit = Regex::new(r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'"#).unwrap();
+    let (mut out, mut last) = (String::new(), 0);
+    for m in lit.find_iter(s) {
+        out += &f(&s[last..m.start()]);
+        let t = m.as_str();
+        out += &if t.starts_with('\'') { format!("{:?}", t[1..t.len() - 1].replace("\\'", "'")) } else { t.to_string() };
+        last = m.end();
+    }
+    out + &f(&s[last..])
 }
 
 fn blade_to_jinja(src: &str, names: &HashMap<String, String>) -> String {
@@ -1392,6 +1410,14 @@ fn blade_to_jinja(src: &str, names: &HashMap<String, String>) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn operators_are_not_rewritten_inside_strings() {
+        let names = HashMap::new();
+        assert_eq!(expr("__('Thanks for signing up! Before && after, null $5')", &names).0, "\"Thanks for signing up! Before && after, null $5\"");
+        assert_eq!(expr("! $user->verified && $x === null", &names).0, "not user.verified and x == none");
+        assert_eq!(expr("old('name', 'it\\'s')", &names).0, "old(\"name\", \"it's\")");
+    }
 
     #[test]
     fn migrations_become_columns() {

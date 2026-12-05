@@ -40,6 +40,10 @@ pub fn run(inventory: &Path, rust: &Path) -> Result<(), String> {
     let (handler_files, wiring, names) = handlers(&inv, &models);
     files.extend(handler_files);
     files.extend(views(&inv, &php, &names));
+    let policy_file = policies(&inv, &php);
+    files.extend(policy_file.clone());
+    let (migration_files, migration_notes) = rust_migrations(&php, rust);
+    files.extend(migration_files);
 
     let (mut written, mut skipped, mut skipped_notes, mut todos) = (Vec::new(), Vec::new(), Vec::new(), 0);
     for (rel, text) in &files {
@@ -66,8 +70,12 @@ pub fn run(inventory: &Path, rust: &Path) -> Result<(), String> {
         written.len(),
         skipped.len()
     );
-    report += &format!("## Wiring\n\n{wiring}{}\n", models.wiring(&skipped));
+    let policy_wiring = if policy_file.is_some() { "**`src/lib.rs`**: add `pub mod policies;`, then use the policies from `crate::policies`.\n\n" } else { "" };
+    report += &format!("## Wiring\n\n{wiring}{policy_wiring}{}\n", models.wiring(&skipped));
     report += &format!("## Written ({})\n\n{}\n\n", written.len(), written.join("\n"));
+    if !migration_notes.is_empty() {
+        report += &format!("## Tables the Rust app already creates ({})\n\n{}\n\n", migration_notes.len(), migration_notes.join("\n"));
+    }
     if !skipped.is_empty() {
         report += &format!(
             "## Skipped: already exist ({})\n\nCompare these by hand with what codegen would have written (delete the file and re-run to see it).\n\n{}\n",
@@ -218,7 +226,7 @@ impl Models {
             .filter(|(n, _, _)| !skipped.contains(&format!("src/models/{}.rs", snake(n))))
             .map(|(n, _, _)| format!("mod {};\npub use {}::{n};\n", snake(n), snake(n)))
             .collect();
-        format!("**`src/models/mod.rs`**: add\n\n```rust\n{mods}```\n\nModels need their migrations too: the PHP app keeps owning the schema while both apps run, so the Rust app reads the same tables. Port migrations only when the Rust app takes the schema over.\n\n")
+        format!("**`src/models/mod.rs`**: add\n\n```rust\n{mods}```\n\nThe generated `database/migrations/*.rs` build the test database for ported tests. In production the PHP app keeps owning the schema while both apps run; only run them against the shared database once the Rust app takes the schema over.\n\n")
     }
 
     fn model(&self, name: &str, m: &Value, table: &str) -> String {
@@ -428,6 +436,223 @@ fn apply(cols: &mut Vec<Column>, stmt: &str) {
     }
 }
 
+/// The controller method's `Gate::authorize('update', $chirp)` / `$this->authorize(..)` calls, as PORT-TODO lines with
+/// the Rust call, so a ported handler can't silently drop a policy check (hard rule 5).
+fn authorize_hints(inv: &Value, action: &str) -> String {
+    let Some((class, method)) = action.split_once('@') else { return String::new() };
+    let Some(path) = inv["app"]["path"].as_str() else { return String::new() };
+    let file = Path::new(path).join(class.replacen("App\\", "app\\", 1).replace('\\', "/") + ".php");
+    let Ok(src) = fs::read_to_string(file) else { return String::new() };
+    let Some(start) = Regex::new(&format!(r"function\s+{method}\s*\(")).unwrap().find(&src) else { return String::new() };
+    let rest = &src[start.end()..];
+    let Some(body) = rest.find('{').and_then(|b| balanced(&rest[b..], '{', '}')) else { return String::new() };
+    let call = Regex::new(r"(Gate::authorize|\$this->authorize)\(\s*['\x22](\w+)['\x22]\s*,\s*(?:\$(\w+)|(\w+)::class)").unwrap();
+    call.captures_iter(&body).map(|c| {
+        let ability = ident(&c[2]);
+        let (model, target) = match (c.get(3), c.get(4)) {
+            (Some(v), _) => (studly(v.as_str()), format!(", &{}", ident(v.as_str()))),
+            (_, Some(m)) => (m.as_str().to_string(), String::new()),
+            _ => unreachable!(),
+        };
+        format!("    // PORT-TODO: PHP calls `{}('{}', ..)`: user.authorize(crate::policies::{model}Policy::{ability}{target}).await?;\n", &c[1], &c[2])
+    }).collect()
+}
+
+// ---------- policies ----------
+
+/// `app/Policies/*.php` → `src/policies/mod.rs`. Ownership checks are translated; anything else is a `todo!()`,
+/// which fails closed (500) rather than allowing.
+fn policies(inv: &Value, php: &Path) -> Option<(String, String)> {
+    let method = Regex::new(r"public function (\w+)\(\s*(?:\??\w+\s+)?\$(\w+)\s*(?:,\s*(\w+)\s+\$(\w+))?[^)]*\)[^{]*").unwrap();
+    let owns = Regex::new(r"^return\s+(?:\$(\w+)->(\w+)\(\)->is\(\$(\w+)\)|\$(\w+)->id\s*===?\s*\$(\w+)->(\w+)|\$(\w+)->(\w+)\s*===?\s*\$(\w+)->id)\s*;$").unwrap();
+    let delegate = Regex::new(r"^return\s+\$this->(\w+)\(\s*\$(\w+)\s*(?:,\s*\$(\w+)\s*)?\)\s*;$").unwrap();
+    let space = Regex::new(r"\s+").unwrap();
+    let (mut out, mut models) = (String::new(), BTreeSet::from(["User".to_string()]));
+    for p in inv["policies"].as_array().into_iter().flatten() {
+        let Some(file) = p["file"].as_str() else { continue };
+        let Ok(src) = fs::read_to_string(php.join(file)) else { continue };
+        let class = class_basename(p["id"].as_str().unwrap_or("").trim_start_matches("policy:")).to_string();
+        let mut fns = Vec::new();
+        for c in method.captures_iter(&src) {
+            let rest = &src[c.get(0).unwrap().end()..];
+            let Some(body) = balanced(rest, '{', '}') else { continue };
+            let body = space.replace_all(body.trim_matches(['{', '}']).trim(), " ").into_owned();
+            let (name, user) = (&c[1], &c[2]);
+            let model = c.get(3).map(|m| (m.as_str().to_string(), c[4].to_string()));
+            if name == "before" {
+                fns.push(format!("    // PORT-TODO: the PHP policy has a before() hook: `{body}`; fold it into each ability\n"));
+                continue;
+            }
+            let args = match &model {
+                Some((ty, var)) => {
+                    models.insert(ty.clone());
+                    format!("{user}: &User, {var}: &{ty}")
+                }
+                None => format!("{user}: &User"),
+            };
+            let rust = if let Some(o) = owns.captures(&body) {
+                // $chirp->user()->is($user) | $user->id === $chirp->user_id | $chirp->user_id === $user->id
+                if let Some(m) = o.get(1) { format!("{}.id == {}.{}_id", &o[3], m.as_str(), &o[2]) }
+                else if let Some(u) = o.get(4) { format!("{}.id == {}.{}", u.as_str(), &o[5], &o[6]) }
+                else { format!("{}.id == {}.{}", &o[9], &o[7], &o[8]) }
+            } else if let Some(d) = delegate.captures(&body) {
+                format!("Self::{}({}{})", &d[1], &d[2], d.get(3).map(|m| format!(", {}", m.as_str())).unwrap_or_default())
+            } else {
+                format!("todo!(\"PORT-TODO: port `{}`\")", body.replace('\\', "\\\\").replace('"', "\\\""))
+            };
+            fns.push(format!("    pub fn {}({args}) -> bool {{\n        {rust}\n    }}\n", ident(name)));
+        }
+        out += &format!("\n/// larakiln: policy:{class}\npub struct {class};\n\n#[policy]\nimpl {class} {{\n{}}}\n", fns.join("\n"));
+    }
+    (!out.is_empty()).then(|| {
+        let uses = models.into_iter().collect::<Vec<_>>().join(", ");
+        ("src/policies/mod.rs".to_string(), format!("// Generated by larakiln codegen from app/Policies. Search for PORT-TODO.\nuse laravel::auth::policy;\n\nuse crate::models::{{{uses}}};\n{out}"))
+    })
+}
+
+// ---------- migrations ----------
+
+/// The PHP migrations as Laravel Rust migrations, for the test database (and for the day the Rust app owns the schema).
+/// A table some existing Rust migration already creates (the skeleton's `users`, `cache`, `jobs`…) is left out and reported.
+fn rust_migrations(php: &Path, rust: &Path) -> (Vec<(String, String)>, Vec<String>) {
+    let existing: String = fs::read_dir(rust.join("database/migrations")).into_iter().flatten().filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().is_some_and(|x| x == "rs"))
+        .filter_map(|e| fs::read_to_string(e.path()).ok()).collect();
+    let created = |t: &str| existing.contains(&format!(".create(\"{t}\""));
+    let Ok(dir) = fs::read_dir(php.join("database/migrations")) else { return (vec![], vec![]) };
+    let mut paths: Vec<PathBuf> = dir.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == "php")).collect();
+    paths.sort();
+    let call = Regex::new(r#"Schema::(create|table|dropIfExists|drop|rename)\(\s*['"]([^'"]+)['"](?:\s*,\s*['"]([^'"]+)['"])?"#).unwrap();
+    let (mut files, mut notes) = (Vec::new(), Vec::new());
+    for path in paths {
+        let Ok(src) = fs::read_to_string(&path) else { continue };
+        let up = src.split("function down").next().unwrap_or(&src);
+        let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+        let mut steps = Vec::new();
+        for c in call.captures_iter(up) {
+            let (kind, table) = (&c[1], &c[2]);
+            match kind {
+                "create" if created(table) => {
+                    notes.push(format!("- `{stem}.php`: an existing Rust migration already creates `{table}`; compare its columns with the PHP one"));
+                }
+                "create" | "table" => {
+                    let rest = &up[c.get(0).unwrap().end()..];
+                    let Some(body) = rest.find('{').and_then(|b| balanced(&rest[b..], '{', '}')) else { continue };
+                    let lines: Vec<String> = body.trim_start_matches('{').trim_end_matches('}').split(';')
+                        .map(str::trim).filter(|l| !l.is_empty()).map(|l| format!("            {}", column_stmt(l))).collect();
+                    let verb = if kind == "create" { "create" } else { "alter" };
+                    steps.push(format!("    tx.schema()\n        .{verb}(\"{table}\", |table| {{\n{}\n        }})\n        .await?;\n", lines.join("\n")));
+                }
+                "rename" => steps.push(format!("    tx.schema().rename(\"{table}\", \"{}\").await?;\n", c.get(3).map_or("", |m| m.as_str()))),
+                _ => steps.push(format!("    tx.schema().drop_if_exists(\"{table}\").await?;\n")),
+            }
+        }
+        if up.contains("DB::") {
+            steps.push("    // PORT-TODO: this migration runs raw DB:: statements; port them with tx.schema().statement(..)\n".into());
+        }
+        if steps.is_empty() {
+            continue;
+        }
+        files.push((
+            format!("database/migrations/{stem}.rs"),
+            format!("// Generated by larakiln codegen from database/migrations/{stem}.php. Search for PORT-TODO.\nuse laravel::db::AnyTransaction;\n\npub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {{\n{}    Ok(())\n}}\n", steps.concat()),
+        ));
+    }
+    (files, notes)
+}
+
+/// `$table->string('email', 100)->nullable()->unique()` → `table.string("email").length(100).nullable().unique();`
+fn column_stmt(php: &str) -> String {
+    let todo = || format!("// PORT-TODO: {php};");
+    let Some(chain) = php.strip_prefix("$table->") else { return todo() };
+    let mut calls: Vec<(String, Vec<String>)> = Vec::new();
+    let mut rest = chain;
+    while !rest.is_empty() {
+        let Some(open) = rest.find('(') else { return todo() };
+        let Some(args) = balanced(&rest[open..], '(', ')') else { return todo() };
+        calls.push((rest[..open].to_string(), split_args(&args[1..args.len() - 1])));
+        rest = rest[open + args.len()..].trim_start().strip_prefix("->").unwrap_or("");
+    }
+    let lit = |a: &str| {
+        let a = a.trim();
+        if a.starts_with('[') {
+            format!("[{}]", split_args(&a[1..a.len() - 1]).iter().map(|x| format!("\"{}\"", unquote(x))).collect::<Vec<_>>().join(", "))
+        } else if a.starts_with(['\'', '"']) {
+            format!("\"{}\"", unquote(a))
+        } else {
+            a.to_string()
+        }
+    };
+    let cols = |a: &str| if a.trim().starts_with('[') { lit(a) } else { format!("[{}]", lit(a)) };
+    let (first, args) = &calls[0];
+    let mut extra = String::new();
+    let head = match first.as_str() {
+        "id" | "timestamps" | "timestampsTz" | "nullableTimestamps" | "softDeletes" | "softDeletesTz" | "rememberToken" => {
+            let n = match first.as_str() { "timestampsTz" | "nullableTimestamps" => "timestamps", "softDeletesTz" => "soft_deletes", f => &snake(f) };
+            format!("{n}({})", args.iter().map(|a| lit(a)).collect::<Vec<_>>().join(", "))
+        }
+        "string" | "char" => {
+            if let Some(n) = args.get(1) {
+                extra = format!(".length({n})");
+            }
+            format!("{}({})", first, lit(&args[0]))
+        }
+        "foreignIdFor" => format!("foreign_id(\"{}_id\")", snake(class_basename(args[0].trim_end_matches("::class")))),
+        "enum" => format!("enumeration({})", args.iter().map(|a| lit(a)).collect::<Vec<_>>().join(", ")),
+        "index" | "unique" | "primary" | "fullText" | "spatialIndex" | "foreign" if !args.is_empty() => format!("{}({})", snake(first), cols(&args[0])),
+        "dropColumn" | "dropIndex" | "dropUnique" | "dropForeign" | "renameColumn" | "decimal" | "set" | "morphs" | "nullableMorphs"
+        | "uuidMorphs" | "ulidMorphs" => format!("{}({})", snake(first), args.iter().map(|a| lit(a)).collect::<Vec<_>>().join(", ")),
+        f => {
+            let base = f.strip_prefix("unsigned").map(|b| { extra = ".unsigned()".into(); b.to_string() }).unwrap_or(f.to_string());
+            let base = snake(&base);
+            let base = if base == "time_tz" { base } else { base.trim_end_matches("_tz").to_string() };
+            const COLUMNS: &[&str] = &["increments", "big_increments", "medium_increments", "small_increments", "tiny_increments", "integer",
+                "big_integer", "medium_integer", "small_integer", "tiny_integer", "float", "double", "boolean", "tiny_text", "text", "medium_text",
+                "long_text", "json", "jsonb", "date", "time", "time_tz", "date_time", "timestamp", "year", "binary", "uuid", "ulid", "foreign_id",
+                "foreign_uuid", "foreign_ulid", "ip_address", "mac_address", "geometry", "geography"];
+            if !COLUMNS.contains(&base.as_str()) || args.len() != 1 {
+                return todo();
+            }
+            format!("{base}({})", lit(&args[0]))
+        }
+    };
+    let mut out = format!("table.{head}{extra}");
+    let mut i = 1;
+    while i < calls.len() {
+        let (m, a) = &calls[i];
+        let arg = a.first().map(|x| lit(x)).unwrap_or_default();
+        out += &match m.as_str() {
+            "nullable" | "unique" | "index" | "primary" | "unsigned" | "useCurrent" | "useCurrentOnUpdate" | "first" | "change" | "constrained"
+            | "cascadeOnDelete" | "cascadeOnUpdate" | "restrictOnDelete" | "restrictOnUpdate" | "nullOnDelete" | "nullOnUpdate" | "noActionOnDelete"
+                if a.is_empty() => format!(".{}()", snake(m)),
+            "constrained" => format!(".references({arg})"),
+            "default" | "after" | "comment" | "charset" | "collation" if !arg.contains("::") => format!(".{m}({arg})"),
+            "onDelete" | "onUpdate" => {
+                let on = if m == "onDelete" { "delete" } else { "update" };
+                match unquote(&arg).as_str() {
+                    "cascade" => format!(".cascade_on_{on}()"),
+                    "set null" => format!(".null_on_{on}()"),
+                    "restrict" => format!(".restrict_on_{on}()"),
+                    _ => return todo(),
+                }
+            }
+            // ->references('id')->on('users') → .references("users"), plus .column(..) when the key isn't `id`
+            "references" if calls.get(i + 1).is_some_and(|(n, _)| n == "on") => {
+                let table = lit(&calls[i + 1].1[0]);
+                i += 1;
+                let col = if unquote(&arg) == "id" { String::new() } else { format!(".column({arg})") };
+                if out.starts_with("table.foreign(") { format!(".references({table}, {})", cols(&a[0])) } else { format!(".references({table}){col}") }
+            }
+            _ => return todo(),
+        };
+        i += 1;
+    }
+    if out.starts_with("table.foreign(") && !out.contains(".references(") {
+        return todo();
+    }
+    out + ";"
+}
+
 // ---------- input structs ----------
 
 fn input_struct(name: &str, req: &Value, auth: &str, models: &Models) -> String {
@@ -512,6 +737,7 @@ struct Handler {
     module: String,
     func: String,
     method: String,
+    methods: Vec<String>,
     uri: String,
     auth: bool,
     api: bool,
@@ -544,7 +770,7 @@ fn handlers(inv: &Value, models: &Models) -> (Vec<(String, String)>, String, Has
             names.insert(n.to_string(), format!("{module}::{func}"));
         }
         let api = r["middleware"].as_array().into_iter().flatten().any(|m| m == "api");
-        table.push(Handler { module: module.clone(), func: func.clone(), method, uri, auth: php_auth(r), api });
+        table.push(Handler { module: module.clone(), func: func.clone(), method, methods: crate::route_parity::php_methods(r), uri, auth: php_auth(r), api });
         let entry = by_module.entry(module).or_insert_with(|| (action.split('@').next().unwrap_or(action).to_string(), Vec::new()));
         if !entry.1.iter().any(|(_, f)| *f == func) {
             entry.1.push((r, func));
@@ -624,8 +850,17 @@ fn handlers(inv: &Value, models: &Models) -> (Vec<(String, String)>, String, Has
                 "laravel::Result<View>"
             };
             let action = r["action"].as_str().unwrap_or("Closure");
+            let checks = authorize_hints(inv, action);
+            // Authenticate redirects guests to the handler marked `page(login)`; the reset and verification emails link to theirs.
+            let page = match (method, r["name"].as_str()) {
+                ("GET", Some("login")) => "#[laravel::auth::page(login)]\n",
+                ("GET", Some("password.reset")) => "#[laravel::auth::page(reset_password)]\n",
+                ("GET", Some("verification.notice")) => "#[laravel::auth::page(verification_notice)]\n",
+                ("GET", Some("verification.verify")) => "#[laravel::auth::page(verify_email)]\n",
+                _ => "",
+            };
             body += &format!(
-                "/// larakiln: {} ({})\npub async fn {func}({}) -> {ret} {{\n    todo!(\"PORT-TODO: port {}\")\n}}\n\n",
+                "/// larakiln: {} ({})\n{page}pub async fn {func}({}) -> {ret} {{\n{checks}    todo!(\"PORT-TODO: port {}\")\n}}\n\n",
                 r["id"].as_str().unwrap_or("?"),
                 class_basename(action),
                 args.join(", "),
@@ -657,13 +892,19 @@ fn handlers(inv: &Value, models: &Models) -> (Vec<(String, String)>, String, Has
         let line = |h: &Handler| {
             let uri = if api { h.uri.strip_prefix("/api").filter(|u| !u.is_empty()).unwrap_or("/").to_string() } else { h.uri.clone() };
             let uri = uri.replace('?', "");
-            format!("route.{}(\"{uri}\", {}::{});", h.method.to_lowercase(), h.module, h.func)
+            if h.methods.len() > 1 {
+                let on: Vec<String> = h.methods.iter().map(|m| format!("Method::{m}")).collect();
+                format!("route.on(&[{}], \"{uri}\", {}::{});", on.join(", "), h.module, h.func)
+            } else {
+                format!("route.{}(\"{uri}\", {}::{});", h.method.to_lowercase(), h.module, h.func)
+            }
         };
         let open: Vec<String> = list.iter().filter(|h| !h.auth).map(|h| format!("    {}", line(h))).collect();
         let authed: Vec<String> = list.iter().filter(|h| h.auth).map(|h| format!("        {}", line(h))).collect();
         let mut text = format!(
-            "// Generated by larakiln codegen from the PHP route list. Routes behind `auth` in PHP are behind `Authenticate` here.\n{}use laravel::prelude::*;\n\nuse crate::http::handlers::{{{}}};\n\npub fn routes(route: &mut Router) {{\n",
+            "// Generated by larakiln codegen from the PHP route list. Routes behind `auth` in PHP are behind `Authenticate` here.\n{}{}use laravel::prelude::*;\n\nuse crate::http::handlers::{{{}}};\n\npub fn routes(route: &mut Router) {{\n",
             if authed.is_empty() { "" } else { "use laravel::auth::Authenticate;\n" },
+            if list.iter().any(|h| h.methods.len() > 1) { "use laravel::http::Method;\n" } else { "" },
             modules.iter().copied().collect::<Vec<_>>().join(", ")
         );
         for l in &open {
@@ -734,6 +975,10 @@ fn split_args(s: &str) -> Vec<String> {
 /// PHP expression → Jinja expression; the flag is true when something PHP-only is left.
 fn expr(e: &str, names: &HashMap<String, String>) -> (String, bool) {
     let mut s = e.trim().to_string();
+    // The route list is known, so `Route::has('login')` is a constant.
+    s = Regex::new(r#"Route::has\(\s*['"]([^'"]+)['"]\s*\)"#).unwrap()
+        .replace_all(&s, |c: &regex::Captures| if names.contains_key(&c[1]) { "true" } else { "false" })
+        .into_owned();
     let route = Regex::new(r#"route\(\s*'([^']+)'"#).unwrap();
     let mut unknown_route = false;
     s = route.replace_all(&s, |c: &regex::Captures| match names.get(&c[1]) {
@@ -788,6 +1033,14 @@ fn blade_to_jinja(src: &str, names: &HashMap<String, String>) -> String {
         out += &rest[..m.start()];
         out += &c[1];
         let mut after = &rest[m.end()..];
+        // CSS at-rules inside <style> look like directives; Blade leaves them alone too.
+        const CSS: &[&str] = &["layer", "media", "supports", "keyframes", "font", "import", "apply", "tailwind", "theme", "container",
+            "property", "charset", "namespace", "page", "plugin", "source", "utility", "variant", "custom", "reference", "config", "starting", "scope"];
+        if CSS.contains(&name.as_str()) {
+            out += &format!("@{name}");
+            rest = after;
+            continue;
+        }
         let mut arg: Option<String> = None;
         let trimmed = after.trim_start_matches([' ', '\t']);
         if trimmed.starts_with('(') {
@@ -874,6 +1127,12 @@ fn blade_to_jinja(src: &str, names: &HashMap<String, String>) -> String {
                 let (x, t) = ex(&split_args(&a)[0]);
                 format!("{{{{ {x}|tojson }}}}{t}")
             }
+            "auth" | "guest" => {
+                let not = if name == "guest" { "not " } else { "" };
+                let note = if out.contains("auth_user") { "" } else { "{# PORT-TODO: pass `auth_user` from the handler: take `auth: Auth<User>`, then `auth_user => auth.user().await?` #}" };
+                format!("{{% if {not}(auth_user is defined and auth_user is not none) %}}{note}")
+            }
+            "endauth" | "endguest" => "{% endif %}".into(),
             "inertia" => "{{ inertia }}".into(),
             "inertiaHead" => "{{ inertia_head }}".into(),
             _ if name.chars().next().is_some_and(char::is_lowercase) => {
@@ -954,6 +1213,61 @@ mod tests {
         ] {
             assert!(j.contains(want), "missing {want:?} in:\n{j}");
         }
+    }
+
+    #[test]
+    fn policies_translate_ownership_and_fail_closed() {
+        let dir = std::env::temp_dir().join(format!("larakiln-policy-{}", std::process::id()));
+        fs::create_dir_all(dir.join("app/Policies")).unwrap();
+        fs::write(dir.join("app/Policies/ChirpPolicy.php"), "<?php\nclass ChirpPolicy {\n public function update(User $user, Chirp $chirp): bool\n {\n return $chirp->user()->is($user);\n }\n public function delete(User $user, Chirp $chirp): bool { return $this->update($user, $chirp); }\n public function viewAny(User $user): bool { return $user->isAdmin(); }\n}\n").unwrap();
+        let inv = serde_json::json!({"policies": [{"file": "app/Policies/ChirpPolicy.php", "id": "policy:ChirpPolicy"}]});
+        let (_, text) = policies(&inv, &dir).unwrap();
+        fs::remove_dir_all(&dir).ok();
+        for want in ["use crate::models::{Chirp, User};", "pub fn update(user: &User, chirp: &Chirp) -> bool {\n        user.id == chirp.user_id", "Self::update(user, chirp)", "pub fn view_any(user: &User) -> bool {\n        todo!(\"PORT-TODO: port `return $user->isAdmin();`\")"] {
+            assert!(text.contains(want), "missing {want:?} in:\n{text}");
+        }
+    }
+
+    #[test]
+    fn php_columns_become_schema_calls() {
+        for (php, rust) in [
+            ("$table->id()", "table.id();"),
+            ("$table->string('email', 50)->nullable()->unique()", "table.string(\"email\").length(50).nullable().unique();"),
+            ("$table->increments('id')", "table.increments(\"id\");"),
+            ("$table->unsignedInteger('n')->nullable()", "table.integer(\"n\").unsigned().nullable();"),
+            ("$table->timestamp('at')->useCurrent()", "table.timestamp(\"at\").use_current();"),
+            ("$table->foreignId('user_id')->constrained()->cascadeOnDelete()", "table.foreign_id(\"user_id\").constrained().cascade_on_delete();"),
+            ("$table->foreignId('owner_id')->constrained('users')", "table.foreign_id(\"owner_id\").references(\"users\");"),
+            ("$table->integer('account_id')->index()", "table.integer(\"account_id\").index();"),
+            ("$table->index(['a', 'b'])", "table.index([\"a\", \"b\"]);"),
+            ("$table->string('id')->primary()", "table.string(\"id\").primary();"),
+            ("$table->boolean('owner')->default(false)", "table.boolean(\"owner\").default(false);"),
+            ("$table->foreign('user_id')->references('id')->on('users')->onDelete('cascade')", "table.foreign([\"user_id\"]).references(\"users\", [\"id\"]).cascade_on_delete();"),
+            ("$table->dateTimeTz('at')", "table.date_time(\"at\");"),
+            ("$table->softDeletes()", "table.soft_deletes();"),
+            ("$table->morphs('tokenable')", "table.morphs(\"tokenable\");"),
+        ] {
+            assert_eq!(column_stmt(php), rust, "{php}");
+        }
+        assert!(column_stmt("$table->point('where')").starts_with("// PORT-TODO"));
+        assert!(column_stmt("$table->foreign('x_id')").starts_with("// PORT-TODO"));
+    }
+
+    #[test]
+    fn auth_route_has_and_css_at_rules() {
+        let names: HashMap<String, String> = [("login".to_string(), "closures::get_login".to_string())].into();
+        let blade = "<style>@layer base{a{b:c}} @supports (x:y) {}</style>\n@if (Route::has('login'))\n@auth\nhi\n@else\n@if (Route::has('register'))\nr\n@endif\n@endauth\n@guest\ng\n@endguest\n@endif\n";
+        let j = blade_to_jinja(blade, &names);
+        for want in [
+            "<style>@layer base{a{b:c}} @supports (x:y) {}</style>",
+            "{% if true %}",
+            "{% if false %}",
+            "{% if (auth_user is defined and auth_user is not none) %}{# PORT-TODO: pass `auth_user`",
+            "{% if not (auth_user is defined and auth_user is not none) %}\ng",
+        ] {
+            assert!(j.contains(want), "missing {want:?} in:\n{j}");
+        }
+        assert_eq!(j.matches("PORT-TODO").count(), 1, "{j}");
     }
 
     #[test]

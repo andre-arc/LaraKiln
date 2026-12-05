@@ -87,6 +87,12 @@ pub(crate) fn ignored(r: &Value, ignore: &[String]) -> Option<String> {
         .then(|| "built in: `.health(\"/up\")` in src/app.rs, not listed by route:list".into())
 }
 
+/// Every method a PHP route answers besides HEAD (`PUT|PATCH` → both). Older inventories only have `method`.
+pub fn php_methods(r: &Value) -> Vec<String> {
+    let list: Vec<String> = r["methods"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+    if list.is_empty() { vec![r["method"].as_str().unwrap_or("GET").to_string()] } else { list }
+}
+
 fn compare(php: &[Value], rust: &[Value], ignore: &[String]) -> (String, bool) {
     let methods = |r: &Value| -> Vec<String> {
         r["methods"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect()
@@ -102,7 +108,12 @@ fn compare(php: &[Value], rust: &[Value], ignore: &[String]) -> (String, bool) {
             skipped.push(format!("- `{id}`: {why}"));
             continue;
         }
-        match find(r["method"].as_str().unwrap_or("GET"), r["uri"].as_str().unwrap_or("")) {
+        let wanted = php_methods(r);
+        match find(&wanted[0], r["uri"].as_str().unwrap_or("")) {
+            Some(twin) if !wanted.iter().all(|m| methods(twin).iter().any(|t| t == m || t == "ANY")) => {
+                let lacks: Vec<&str> = wanted.iter().filter(|m| !methods(twin).contains(m)).map(String::as_str).collect();
+                missing.push(format!("- `{id}`: the Rust route doesn't answer {}", lacks.join(", ")));
+            }
             Some(twin) => {
                 if php_auth(r) && !rust_auth(twin) {
                     auth_gaps.push(format!("- `{id}`: behind `auth` in PHP, but `{}` has no `Authenticate` middleware", twin["handler"].as_str().unwrap_or("?")));
@@ -175,5 +186,15 @@ mod tests {
         assert!(md.contains("built in") && md.contains("--ignore /admin"));
         assert!(md.contains("`route:GET:/_ignition/health-check`: framework/dev-tool route"), "{md}");
         assert!(md.contains("`GET|HEAD /api/me`") && !md.contains("{fallback}"));
+    }
+
+    #[test]
+    fn every_php_method_must_be_answered() {
+        let php = [json!({"id": "route:PUT:/chirps/{chirp}", "method": "PUT", "methods": ["PUT", "PATCH"], "uri": "/chirps/{chirp}", "action": "C@update", "middleware": []})];
+        let put_only = [json!({"methods": ["PUT"], "uri": "/chirps/{chirp}", "handler": "chirps::update", "middleware": []})];
+        let (md, ok) = compare(&php, &put_only, &[]);
+        assert!(!ok && md.contains("doesn't answer PATCH"), "{md}");
+        let both = [json!({"methods": ["PUT", "PATCH"], "uri": "/chirps/{chirp}", "handler": "chirps::update", "middleware": []})];
+        assert!(compare(&php, &both, &[]).1);
     }
 }

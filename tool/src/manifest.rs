@@ -129,6 +129,8 @@ fn render(inv: &Value, done: &HashSet<String>) -> (String, usize, usize) {
                 }
             }
             "routes" => {
+                // Built-in and framework routes (`/up`, `/storage/{path}`…) aren't work items; route parity skips them too.
+                let (framework, list): (Vec<&Value>, Vec<&Value>) = list.into_iter().partition(|r| crate::route_parity::ignored(r, &[]).is_some());
                 let mut groups: Vec<String> = list.iter().map(|r| controller(r)).collect();
                 let mut seen = HashSet::new();
                 groups.retain(|g| seen.insert(g.clone()));
@@ -139,6 +141,13 @@ fn render(inv: &Value, done: &HashSet<String>) -> (String, usize, usize) {
                         let action = r["action"].as_str().unwrap_or("");
                         let method = action.split_once('@').map(|(_, m)| format!("`{m}`"));
                         body += &line(r, done, method);
+                    }
+                    body += "\n";
+                }
+                if !framework.is_empty() {
+                    body += "Not counted, skipped by route parity too (add one by hand if the app relies on it):\n\n";
+                    for r in framework {
+                        body += &format!("- `{}`: {}\n", r["id"].as_str().unwrap_or("?"), crate::route_parity::ignored(r, &[]).unwrap_or_default());
                     }
                     body += "\n";
                 }
@@ -203,7 +212,8 @@ mod tests {
                 {"id": "pkg:livewire/livewire", "name": "livewire/livewire", "dev": false}
             ],
             "routes": [
-                {"id": "route:GET:/chirps", "action": "App\\Http\\Controllers\\ChirpController@index", "uri": "/chirps"}
+                {"id": "route:GET:/chirps", "action": "App\\Http\\Controllers\\ChirpController@index", "uri": "/chirps"},
+                {"id": "route:GET:/up", "action": "Illuminate\\Foundation\\Http\\HealthCheck", "uri": "/up"}
             ]
         });
         feasibility::score_all(&mut inv);
@@ -215,6 +225,7 @@ mod tests {
         assert!(md.contains("### ChirpController") && md.contains("`route:GET:/chirps` · `index`"));
         assert!(!md.contains("pkg:laravel/framework"), "green packages need no work");
         assert!(md.contains("## Blocked (1)") && md.contains("- `pkg:livewire/livewire`"));
+        assert!(md.contains("Not counted") && md.contains("- `route:GET:/up`: built in"), "{md}");
         assert_eq!((total, ticked), (3, 1));
         assert_eq!(checked(&md), done);
     }

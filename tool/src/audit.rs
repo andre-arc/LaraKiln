@@ -81,11 +81,13 @@ fn routes(app: &Path, php: &str) -> Result<Vec<Value>, String> {
     Ok(list
         .into_iter()
         .map(|r| {
-            let method = r["method"].as_str().unwrap_or("").split('|').find(|m| *m != "HEAD").unwrap_or("GET").to_string();
+            let methods: Vec<&str> = r["method"].as_str().unwrap_or("").split('|').filter(|m| !m.is_empty() && *m != "HEAD").collect();
+            let method = methods.first().unwrap_or(&"GET").to_string();
             let uri = format!("/{}", r["uri"].as_str().unwrap_or("").trim_start_matches('/'));
             json!({
                 "id": format!("route:{method}:{uri}"),
                 "method": method,
+                "methods": methods,
                 "uri": uri,
                 "name": r["name"],
                 "action": r["action"],

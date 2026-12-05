@@ -20,6 +20,8 @@ Verified on laravel-rust 0.1.4 (Chirper spike, Dec 2026). Views are `.html` file
 | `route('chirps.index')` | `route("chirps::index")` | **Handler path, not route name.** Map PHP names via the inventory |
 | `route('chirps.edit', $chirp)` | `route("chirps::edit", chirp)` | A model fills `{chirp}` with its `id` |
 | `auth()->user()` in a view | Pass it from the handler, e.g. `current_user_id => user.id` | No auth helper found in templates |
+| `@auth … @else … @endauth`, `@guest` | `{% if (auth_user is defined and auth_user is not none) %}` (`not (…)` for `@guest`) | The handler takes `auth: Auth<User>` and passes `auth_user => auth.user().await?`. Plain `Authenticated<User>` would turn guests away. Verified on Chirper's welcome page |
+| `Route::has('login')` | `true` / `false` | The route list is known when porting, so codegen writes the constant |
 | `$model->is($other)` | Compare ids: `chirp.user_id == current_user_id` | |
 | `$date->format('j M Y, g:i a')` | `date\|date("%-d %b %Y, %-I:%M %P")` | strftime (jiff). UTC unless `tz=".."` — PHP used `APP_TIMEZONE`; check it |
 | `$date->diffForHumans()` | `date\|for_humans` | |

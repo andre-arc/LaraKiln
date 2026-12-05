@@ -1,0 +1,44 @@
+name: Package or mapping
+description: Ask for a Composer package or PHP feature to be supported, or contribute a mapping you verified
+labels: [mapping]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        LaraKiln never guesses a mapping: a package stays **red** until someone verifies its Rust side against the Laravel Rust docs or a test. Requests are welcome; verified mappings get merged fastest.
+  - type: input
+    id: what
+    attributes:
+      label: Package or feature
+      placeholder: dompdf/dompdf, or "Blade @once", or "Model::upsert"
+    validations:
+      required: true
+  - type: textarea
+    id: usage
+    attributes:
+      label: How the PHP app uses it
+      description: A short example. No private code.
+      render: php
+    validations:
+      required: true
+  - type: textarea
+    id: rust
+    attributes:
+      label: Rust side (if you know it)
+      description: Crate, Laravel Rust feature or code that replaces it
+      render: rust
+  - type: dropdown
+    id: verified
+    attributes:
+      label: How was it verified?
+      options:
+        - Not verified, this is a request
+        - Checked against the on-disk Laravel Rust docs
+        - Compiled and tested in a Laravel Rust app
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Laravel Rust version and doc file
+      placeholder: laravel-rust 0.1.4, docs/mail.md

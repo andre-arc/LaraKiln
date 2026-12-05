@@ -1,0 +1,45 @@
+name: Wrong result
+description: An audit, feasibility, codegen, manifest or route-parity result that's wrong, or a crash
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Don't paste private code, `.env` values or keys.** A few lines that reproduce the problem are enough; rename anything sensitive.
+  - type: dropdown
+    id: command
+    attributes:
+      label: Command
+      options: [audit, feasibility, codegen, manifest, next, route-parity, other]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: "`larakiln --version`, Laravel version, Laravel Rust version"
+      placeholder: larakiln 0.3.0, Laravel 12.0, laravel-rust 0.1.4
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: PHP input
+      description: The smallest piece of PHP (route, model, migration, Blade view, rule…) that triggers it
+      render: php
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What larakiln did
+      description: Output, generated Rust, or the error
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: If you know the correct Laravel Rust code, paste it and say whether you compiled or tested it
+    validations:
+      required: true

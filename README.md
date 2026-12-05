@@ -25,6 +25,6 @@ Tested on: a Laravel Bootcamp Chirper app, chirper-tdd (Breeze auth, Pest tests,
 
 **Laravel Nova is not supported.** Nova is commercial, closed-source software from Laravel. LaraKiln doesn't port, convert or copy Nova code or its UI, and isn't affiliated with or endorsed by Laravel. Apps that use Nova get a red audit item: keep the Nova panel in PHP (behind the strangler config) under your own Nova licence, and port the rest of the app.
 
-Install as a skill by copying this folder to `.agents/skills/larakiln/` in your project. MIT licensed (see `LICENSE`).
+Install as a skill by copying this folder to `.agents/skills/larakiln/` in your project. MIT licensed (see `LICENSE`). Contributions are welcome: see `CONTRIBUTING.md`.
 
 LaraKiln is an independent project. It is not affiliated with or endorsed by Laravel. "Laravel" is a trademark of Laravel Holdings Inc.

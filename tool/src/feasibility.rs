@@ -228,6 +228,7 @@ fn package(p: &Value) -> (&'static str, String) {
         }
         "intervention/image" => ("yellow", "image + jpeg-encoder + webp crates: resize, crop, EXIF orientation and encoding verified (packages.md recipe, BookStack); drawing and text are not mapped"),
         "league/commonmark" => ("yellow", "comrak crate: CommonMark core + table, task list and strikethrough extensions give byte-identical HTML (packages.md recipe, BookStack); port custom renderers and any other league extension by hand"),
+        "dompdf/dompdf" | "barryvdh/laravel-dompdf" => ("yellow", "no pure-Rust renderer matches it: headless Chrome via the chromiumoxide crate (packages.md recipe; same text and layout as dompdf on BookStack's export HTML). The server needs Chrome or Chromium; keep the recipe's file, network and script lockdown"),
         "laravel/sanctum" => ("yellow", "no built-in API tokens; use the Sanctum-compatible guard"),
         "tightenco/ziggy" => ("yellow", "frontend route() helper: route names become handler paths"),
         "laravel/chisel" => ("green", "starter-kit install-time feature stripper; nothing runs at request time"),
@@ -306,6 +307,7 @@ mod tests {
         assert_eq!(package(&json!({"name": "spatie/laravel-not-a-crate", "dev": false})).0, "red");
         assert_eq!(package(&json!({"name": "intervention/image", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "league/commonmark", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "dompdf/dompdf", "dev": false})).0, "yellow");
     }
 
     #[test]

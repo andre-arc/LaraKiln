@@ -21,6 +21,7 @@
 | Other `spatie/laravel-*` with an official crate (list below) | yellow | Official crate `spatie-laravel-*` exists; LaraKiln hasn't verified it. Read its README's PHP section first (medialibrary, for one, shares PHP v11's media table via `use_php_media_model`) |
 | `intervention/image` | yellow | No drop-in crate: write the resize function with `image` (image-rs), `jpeg-encoder` and `webp`; recipe below. Resize, crop, EXIF orientation and encoding verified against BookStack's `ImageResizer`; drawing, text and watermarks aren't mapped |
 | `league/commonmark` | yellow | `comrak` (kivikakk, gjtorikian): byte-identical HTML for the CommonMark core plus the table, task list and strikethrough extensions; recipe below. Custom renderers become `create_formatter!` overrides; other league extensions (autolink, footnotes, heading permalinks, front matter, smart punctuation, ...) aren't verified |
+| `dompdf/dompdf`, `barryvdh/laravel-dompdf` | yellow | Headless Chrome driven by `chromiumoxide`; recipe below. Same text and layout as dompdf on BookStack's export HTML. The server needs Chrome or Chromium installed. `printpdf`'s HTML mode isn't ready (no `data:` images, no checkboxes) |
 | `laravel/sanctum` | yellow | No built-in API tokens; Sanctum-compatible guard in `auth-sessions.md` keeps existing tokens |
 | `tightenco/ziggy` | yellow | Frontend `route()` names become handler paths |
 | `laravel/chisel` | green | Install-time tool that strips starter-kit features; not used at runtime |
@@ -158,4 +159,68 @@ pub fn markdown_to_html(markdown: &str) -> String {
 - **Raw HTML passes through, as in PHP.** BookStack sanitizes the HTML afterwards; port that step too. league's `html_input => 'strip'`/`'escape'` and `allow_unsafe_links => false` have comrak options (`render.r#unsafe = false`, which writes `<!-- raw HTML omitted -->`) that LaraKiln hasn't compared.
 - Laravel's own `Str::markdown()` / `inlineMarkdown()` use league's GitHub-flavoured converter (autolinks and more): not compared yet.
 
-Unmapped packages seen in the corpus (candidates for future rows, each needs a verified crate and a spike): `league/glide-symfony`, `dompdf/dompdf`, `knplabs/knp-snappy`, `league/html-to-markdown`, `ezyang/htmlpurifier`, `bacon/bacon-qr-code`, `pragmarx/google2fa`, `onelogin/php-saml`, `league/oauth2-client`, `phpseclib/phpseclib`, `socialiteproviders/*`.
+## `dompdf/dompdf` recipe (verified on 3.1)
+
+There's no Rust port of dompdf. Rendered one BookStack-style export page (headings, lists, task list, table, code, blockquote, callouts, a `data:` image, € and £, 4 pages) with BookStack's dompdf options and with two Rust options (Dec 5, 2026: dompdf 3.1.6, Chrome 158, `chromiumoxide` 0.9.1, `printpdf` 0.13.1):
+
+| Renderer | Text vs dompdf (`pdftotext`) | Layout | Time |
+| --- | --- | --- | --- |
+| Chrome via `chromiumoxide` (recipe) | 99.9% (only the checkbox glyphs, which Chrome draws as form boxes) | Same structure; Chrome's default margins are smaller, the recipe sets dompdf's 1.2 cm | 40-170 ms per document once Chrome runs (dompdf: 168 ms) |
+| `printpdf` HTML mode (pure Rust) | 99.1% | No `data:` images (only images passed by name), no checkboxes, table cells run together when copying text | 120-990 ms |
+
+```toml
+chromiumoxide = { version = "0.9", default-features = false }
+futures = "0.3"
+```
+
+```rust
+use chromiumoxide::cdp::browser_protocol::{emulation::SetScriptExecutionDisabledParams, page::PrintToPdfParams};
+use chromiumoxide::{Browser, BrowserConfig};
+use futures::StreamExt;
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// Start one headless Chrome when the app boots and share it: launching costs ~0.5 s, a render ~50-200 ms.
+pub async fn launch_pdf_browser() -> Result<Browser, BoxError> {
+    let config = BrowserConfig::builder()
+        // dompdf's `enable_remote => false`: send every request to a dead proxy, loopback included.
+        // chromiumoxide adds the leading "--" itself.
+        .arg(("proxy-server", "127.0.0.1:9"))
+        .arg(("proxy-bypass-list", "<-loopback>"))
+        .build()?;
+    let (browser, mut handler) = Browser::launch(config).await?;
+    tokio::spawn(async move { while let Some(event) = handler.next().await { if event.is_err() { break; } } });
+    Ok(browser)
+}
+
+/// dompdf's loadHTML() + render() + output(). The HTML is injected into about:blank, never loaded
+/// from a file:// path or URL, so `<iframe src="file:///...">` can't pull local files into the PDF.
+pub async fn html_to_pdf(browser: &Browser, html: &str) -> Result<Vec<u8>, BoxError> {
+    let page = browser.new_page("about:blank").await?;
+    page.execute(SetScriptExecutionDisabledParams::new(true)).await?; // dompdf's enable_javascript => false
+    page.set_content(html).await?;
+    let pdf = page.pdf(PrintToPdfParams {
+        print_background: Some(true),
+        paper_width: Some(8.27), // A4 in inches (Letter: 8.5 x 11)
+        paper_height: Some(11.69),
+        margin_top: Some(0.47), // dompdf's default 1.2 cm page margin
+        margin_bottom: Some(0.47),
+        margin_left: Some(0.47),
+        margin_right: Some(0.47),
+        ..Default::default()
+    }).await;
+    page.close().await?;
+    Ok(pdf?)
+}
+```
+
+Keep every line of the lockdown, each was tested:
+
+- **Never load the HTML from a `file://` path** (e.g. `google-chrome --print-to-pdf file:///tmp/x.html`): an `<iframe>` or `<object>` in the page then copies any local file into the PDF (tested with a secret file). dompdf prevents this with `chroot`. A `data:` URL on the command line is safe but limited to ~128 KB by Linux's argument limit, which exports with embedded images exceed; `set_content` has no limit (a 2.7 MB page rendered, 1,180 pages).
+- **The dead proxy is dompdf's `enable_remote => false`**: without it Chrome fetched the page's `<img>` and stylesheet URLs, which lets page content probe internal services. `chromiumoxide` adds the leading `--` to arguments itself; passing `"--proxy-server=.."` silently does nothing.
+- **Scripts off** matches dompdf's `enable_javascript => false`.
+- Chrome's sandbox stays on (no `.no_sandbox()`); add it only inside containers that can't run it.
+- BookStack also allows an external command (`EXPORT_PDF_COMMAND`) and wkhtmltopdf: port the command option with `tokio::process::Command` and a timeout, keeping the same placeholders.
+- Page breaks and fonts can differ from dompdf (Chrome supports far more CSS); compare a long export from both apps before cutover.
+
+Unmapped packages seen in the corpus (candidates for future rows, each needs a verified crate and a spike): `league/glide-symfony`, `knplabs/knp-snappy`, `league/html-to-markdown`, `ezyang/htmlpurifier`, `bacon/bacon-qr-code`, `pragmarx/google2fa`, `onelogin/php-saml`, `league/oauth2-client`, `phpseclib/phpseclib`, `socialiteproviders/*`.

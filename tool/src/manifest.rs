@@ -17,7 +17,7 @@ const PHASES: &[(&str, &[&str], &str)] = &[
     ("3. Input structs", &["requests"], "One `#[laravel::input]` struct per form request or `validate()` call (validation.md)."),
     ("4. Views", &["views"], "Layouts first, then the pages that extend them (blade-to-jinja.md)."),
     ("5. Routes and handlers", &["routes"], "One handler module per controller (routing-handlers.md)."),
-    ("6. Background work", &["middleware", "jobs", "mail", "notifications", "events", "listeners", "commands", "schedule"], "Drain the PHP queue before switching jobs over."),
+    ("6. Background work", &["middleware", "jobs", "mail", "notifications", "events", "listeners", "observers", "commands", "schedule"], "Drain the PHP queue before switching jobs over."),
     ("7. Tests", &["tests"], "Port each PHP test as `#[laravel::test]`; a passing port is part of each item's proof."),
 ];
 

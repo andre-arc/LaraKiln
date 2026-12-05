@@ -48,7 +48,7 @@ fn reference(section: &str, inertia: bool) -> &'static str {
         "data_risks" => "`references/auth-sessions.md`",
         "packages" => "`references/packages.md`",
         "middleware" => "`references/config-env.md`",
-        "jobs" | "mail" | "notifications" | "events" | "listeners" | "commands" | "schedule" => "`references/queues-mail-events.md`",
+        "jobs" | "mail" | "notifications" | "events" | "listeners" | "observers" | "commands" | "schedule" => "`references/queues-mail-events.md`",
         "tests" => "the testing docs from docs-path.sh",
         _ if inertia => "`references/routing-handlers.md` and `references/inertia.md`",
         _ => "`references/routing-handlers.md`",

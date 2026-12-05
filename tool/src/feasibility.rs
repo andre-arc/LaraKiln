@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 const SECTIONS: &[&str] = &[
-    "routes", "models", "requests", "views", "jobs", "mail", "notifications", "events", "listeners",
+    "routes", "models", "requests", "views", "jobs", "mail", "notifications", "events", "listeners", "observers",
     "commands", "policies", "middleware", "schedule", "packages", "data_risks", "tests",
 ];
 
@@ -53,6 +53,7 @@ fn score(section: &str, item: &Value) -> (&'static str, String) {
         "middleware" => ("yellow", "custom middleware: rewrite as async middleware".into()),
         "schedule" => ("green", "recurring tasks map one-to-one".into()),
         "tests" => ("green", "port as #[laravel::test]; doubles as a parity check".into()),
+        "observers" => ("yellow", "no model events in Laravel Rust 0.1.4: run the observer's code after the create!/update! call, or dispatch an event there".into()),
         "policies" => ("green", "#[policy] impl in the model file".into()),
         _ => ("yellow", "no reference mapping verified yet".into()),
     }

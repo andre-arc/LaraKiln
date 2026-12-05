@@ -92,6 +92,15 @@ pub fn php_guest(r: &Value) -> bool {
     r["middleware"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|m| m == "guest" || m.ends_with("RedirectIfAuthenticated"))
 }
 
+/// Behind `verified` (EnsureEmailIsVerified) in PHP.
+pub fn php_verified(r: &Value) -> bool {
+    r["middleware"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|m| m == "verified" || m.starts_with("verified:") || m.contains("EnsureEmailIsVerified"))
+}
+
+fn rust_verified(r: &Value) -> bool {
+    r["middleware"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|m| m.contains("RequireVerifiedEmail"))
+}
+
 /// Every method a PHP route answers besides HEAD (`PUT|PATCH` → both). Older inventories only have `method`.
 pub fn php_methods(r: &Value) -> Vec<String> {
     let list: Vec<String> = r["methods"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
@@ -122,6 +131,9 @@ fn compare(php: &[Value], rust: &[Value], ignore: &[String]) -> (String, bool) {
             Some(twin) => {
                 if php_auth(r) && !rust_auth(twin) {
                     auth_gaps.push(format!("- `{id}`: behind `auth` in PHP, but `{}` has no `Authenticate` middleware", twin["handler"].as_str().unwrap_or("?")));
+                }
+                if php_verified(r) && !rust_verified(twin) {
+                    auth_gaps.push(format!("- `{id}`: behind `verified` in PHP, but `{}` has no `RequireVerifiedEmail` middleware", twin["handler"].as_str().unwrap_or("?")));
                 }
                 matched.push(twin);
             }
@@ -200,6 +212,16 @@ mod tests {
         let (md, ok) = compare(&php, &put_only, &[]);
         assert!(!ok && md.contains("doesn't answer PATCH"), "{md}");
         let both = [json!({"methods": ["PUT", "PATCH"], "uri": "/chirps/{chirp}", "handler": "chirps::update", "middleware": []})];
+        assert!(compare(&php, &both, &[]).1);
+    }
+
+    #[test]
+    fn verified_routes_need_require_verified_email() {
+        let php = [json!({"id": "route:GET:/dashboard", "method": "GET", "uri": "/dashboard", "action": "Closure", "middleware": ["web", "auth", "verified"]})];
+        let auth_only = [json!({"methods": ["GET"], "uri": "/dashboard", "handler": "d", "middleware": ["laravel::auth::middleware::Authenticate"]})];
+        let (md, ok) = compare(&php, &auth_only, &[]);
+        assert!(!ok && md.contains("behind `verified`"), "{md}");
+        let both = [json!({"methods": ["GET"], "uri": "/dashboard", "handler": "d", "middleware": ["laravel::auth::middleware::Authenticate", "laravel::auth::middleware::RequireVerifiedEmail"]})];
         assert!(compare(&php, &both, &[]).1);
     }
 }

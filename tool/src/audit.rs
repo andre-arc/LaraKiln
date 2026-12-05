@@ -26,6 +26,7 @@ pub fn run(app: &Path, out: &Path, php: &str) -> Result<(), String> {
         vec![]
     });
 
+    let mut bg = background(&app);
     let inventory = json!({
         "larakiln": env!("CARGO_PKG_VERSION"),
         "app": app_info(&app),
@@ -33,12 +34,13 @@ pub fn run(app: &Path, out: &Path, php: &str) -> Result<(), String> {
         "models": models(&app),
         "requests": requests(&app),
         "views": views(&app),
-        "jobs": classes(&app, "app/Jobs", "job"),
-        "mail": classes(&app, "app/Mail", "mail"),
-        "notifications": classes(&app, "app/Notifications", "notification"),
-        "events": classes(&app, "app/Events", "event"),
-        "listeners": classes(&app, "app/Listeners", "listener"),
-        "commands": classes(&app, "app/Console/Commands", "command"),
+        "jobs": bg.remove("job").unwrap_or_default(),
+        "mail": bg.remove("mail").unwrap_or_default(),
+        "notifications": bg.remove("notification").unwrap_or_default(),
+        "events": bg.remove("event").unwrap_or_default(),
+        "listeners": bg.remove("listener").unwrap_or_default(),
+        "observers": bg.remove("observer").unwrap_or_default(),
+        "commands": bg.remove("command").unwrap_or_default(),
         "policies": classes(&app, "app/Policies", "policy"),
         "middleware": classes(&app, "app/Http/Middleware", "middleware"),
         "schedule": schedule(&app),
@@ -257,6 +259,66 @@ fn classes(app: &Path, dir: &str, kind: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Jobs, mail, notifications, events, listeners, observers and commands anywhere under `app/`,
+/// told apart by what they extend or implement, so apps laid out by feature (BookStack's
+/// `app/Activity/`) aren't missed. Parents defined in the app are followed (`extends MailNotification`).
+fn background(app: &Path) -> std::collections::HashMap<&'static str, Vec<Value>> {
+    let class = Regex::new(r"(?m)^\s*(final\s+|abstract\s+)?class\s+(\w+)(?:\s+extends\s+([\w\\]+))?(?:\s+implements\s+([\w\\,\s]+?))?\s*\{").unwrap();
+    let files: Vec<(String, String)> = php_files(app, "app").collect();
+    let mut parent = std::collections::HashMap::new();
+    for (_, src) in &files {
+        if let Some(c) = class.captures(src) {
+            if let Some(p) = c.get(3) {
+                parent.insert(c[2].to_string(), p.as_str().rsplit('\\').next().unwrap_or("").to_string());
+            }
+        }
+    }
+    let extends = |name: &str, base: &str| {
+        let mut n = name.to_string();
+        for _ in 0..10 {
+            match parent.get(&n) {
+                Some(p) if p == base => return true,
+                Some(p) => n = p.clone(),
+                None => return false,
+            }
+        }
+        false
+    };
+    let mut out: std::collections::HashMap<&'static str, Vec<Value>> = std::collections::HashMap::new();
+    for (rel, src) in &files {
+        let Some(c) = class.captures(src) else { continue };
+        if c.get(1).is_some_and(|m| m.as_str().trim() == "abstract") {
+            continue; // ponytail: base classes aren't work items; their concrete children are
+        }
+        let name = &c[2];
+        let implements = c.get(4).map_or("", |m| m.as_str());
+        let queued = implements.contains("ShouldQueue");
+        let kind = if extends(name, "Mailable") {
+            "mail"
+        } else if extends(name, "Notification") {
+            "notification"
+        } else if extends(name, "Command") {
+            "command"
+        } else if name.ends_with("Observer") || rel.contains("/Observers/") {
+            "observer"
+        } else if rel.contains("/Listeners/") {
+            "listener"
+        } else if rel.contains("/Events/") || src.contains("Illuminate\\Foundation\\Events\\Dispatchable") {
+            "event"
+        } else if rel.contains("/Jobs/") || (queued && src.contains("function handle(")) {
+            "job"
+        } else {
+            continue;
+        };
+        let mut item = json!({ "id": format!("{kind}:{name}"), "file": rel });
+        if queued {
+            item["queued"] = json!(true);
+        }
+        out.entry(kind).or_default().push(item);
+    }
+    out
+}
+
 fn schedule(app: &Path) -> Vec<Value> {
     let entry = Regex::new(r"(?:Schedule::|\$schedule->)(command|job|call|exec)\(([^;]*)").unwrap();
     ["routes/console.php", "app/Console/Kernel.php", "bootstrap/app.php"]
@@ -408,5 +470,28 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(r["message"], json!(["required", "string", "max:255"]));
         assert_eq!(r["tags"], json!(["array", "Rule::in", "new Uppercase"]));
+    }
+
+    #[test]
+    fn finds_background_classes_outside_their_usual_folders() {
+        let dir = std::env::temp_dir().join(format!("larakiln-bg-{}", std::process::id()));
+        let files = [
+            ("app/App/MailNotification.php", "abstract class MailNotification extends Notification implements ShouldQueue {}"),
+            ("app/Activity/PageCreated.php", "class PageCreated extends MailNotification {}"),
+            ("app/Activity/DispatchWebhookJob.php", "class DispatchWebhookJob implements ShouldQueue\n{\n    public function handle(): void {}\n}"),
+            ("app/Observers/ChirpObserver.php", "class ChirpObserver\n{\n}"),
+            ("app/Models/Chirp.php", "class Chirp extends Model {}"),
+        ];
+        for (f, src) in files {
+            fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+            fs::write(dir.join(f), format!("<?php\n{src}\n")).unwrap();
+        }
+        let bg = background(&dir);
+        fs::remove_dir_all(&dir).ok();
+        let ids = |k: &str| bg.get(k).into_iter().flatten().map(|i| i["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(ids("notification"), ["notification:PageCreated"]);
+        assert_eq!(ids("job"), ["job:DispatchWebhookJob"]);
+        assert_eq!(ids("observer"), ["observer:ChirpObserver"]);
+        assert_eq!(bg.len(), 3, "models and abstract bases aren't background work");
     }
 }

@@ -333,8 +333,14 @@ impl Models {
         // `class User extends Authenticatable`: the model logs in.
         let php_src = m["file"].as_str().and_then(|f| fs::read_to_string(self.php.join(f)).ok()).unwrap_or_default();
         if php_src.contains("extends Authenticatable") {
-            table_attr += "\n#[derive(Authenticatable)]";
-            head = head.replacen("use laravel::model::", "use laravel::auth::Authenticatable;\nuse laravel::model::", 1);
+            // `implements MustVerifyEmail`: the `verified` middleware and verification links need the derive too.
+            let (derive, uses) = if Regex::new(r"implements[^{]*\bMustVerifyEmail\b").unwrap().is_match(&php_src) {
+                ("Authenticatable, MustVerifyEmail", "{Authenticatable, MustVerifyEmail}")
+            } else {
+                ("Authenticatable", "Authenticatable")
+            };
+            table_attr += &format!("\n#[derive({derive})]");
+            head = head.replacen("use laravel::model::", &format!("use laravel::auth::{uses};\nuse laravel::model::"), 1);
         }
         let factory = self.factory(name, table);
         if !factory.is_empty() {
@@ -416,6 +422,7 @@ fn faker_value(v: &str) -> Option<String> {
         "firstName" | "lastName" | "name" | "userName" | "word" | "slug" | "sentence" | "paragraph" | "company" | "streetAddress" | "city" | "state"
         | "country" | "countryCode" | "url" | "ipv4" | "ipv6" | "uuid" if args.is_empty() => format!("{}()", snake(method)),
         "email" | "safeEmail" | "companyEmail" | "freeEmail" => "email()".into(),
+        "catchPhrase" | "realText" | "bs" => "sentence()".into(), // ponytail: no Rust twin; any short text fits the column
         "postcode" => "postal_code()".into(),
         "phoneNumber" | "tollFreePhoneNumber" | "e164PhoneNumber" => "phone_number()".into(),
         "text" => "paragraph()".into(),
@@ -555,7 +562,23 @@ fn authorize_hints(inv: &Value, action: &str) -> String {
             _ => unreachable!(),
         };
         format!("    // PORT-TODO: PHP calls `{}('{}', ..)`: user.authorize(crate::policies::{model}Policy::{ability}{target}).await?;\n", &c[1], &c[2])
-    }).collect()
+    }).collect::<String>() + &resource_hint(&src, method)
+}
+
+/// `$this->authorizeResource(Chirp::class, 'chirp')` in the constructor checks a policy ability per resource action.
+fn resource_hint(src: &str, method: &str) -> String {
+    let Some(c) = Regex::new(r"authorizeResource\(\s*(\w+)::class\s*(?:,\s*['\x22](\w+)['\x22])?").unwrap().captures(src) else { return String::new() };
+    let model = &c[1];
+    let var = c.get(2).map_or(snake(model), |m| m.as_str().to_string());
+    let (ability, target) = match method {
+        "index" => ("view_any", String::new()),
+        "create" | "store" => ("create", String::new()),
+        "show" => ("view", format!(", &{var}")),
+        "edit" | "update" => ("update", format!(", &{var}")),
+        "destroy" => ("delete", format!(", &{var}")),
+        _ => return String::new(),
+    };
+    format!("    // PORT-TODO: PHP's authorizeResource({model}::class) checks this: user.authorize(crate::policies::{model}Policy::{ability}{target}).await?;\n")
 }
 
 // ---------- policies ----------
@@ -563,8 +586,8 @@ fn authorize_hints(inv: &Value, action: &str) -> String {
 /// `app/Policies/*.php` → `src/policies/mod.rs`. Ownership checks are translated; anything else is a `todo!()`,
 /// which fails closed (500) rather than allowing.
 fn policies(inv: &Value, php: &Path) -> Option<(String, String)> {
-    let method = Regex::new(r"public function (\w+)\(\s*(?:\??\w+\s+)?\$(\w+)\s*(?:,\s*(\w+)\s+\$(\w+))?[^)]*\)[^{]*").unwrap();
-    let owns = Regex::new(r"^return\s+(?:\$(\w+)->(\w+)\(\)->is\(\$(\w+)\)|\$(\w+)->id\s*===?\s*\$(\w+)->(\w+)|\$(\w+)->(\w+)\s*===?\s*\$(\w+)->id)\s*;$").unwrap();
+    let method = Regex::new(r"public function (\w+)\(\s*(?:(?:\??\w+\s+)?\$(\w+)\s*(?:,\s*(\w+)\s+\$(\w+))?)?[^)]*\)[^{]*").unwrap();
+    let owns = Regex::new(r"^return\s+(?:\$(\w+)->(\w+)(?:\(\))?->is\(\$(\w+)\)|\$(\w+)->id\s*===?\s*\$(\w+)->(\w+)|\$(\w+)->(\w+)\s*===?\s*\$(\w+)->id)\s*;$").unwrap();
     let delegate = Regex::new(r"^return\s+\$this->(\w+)\(\s*\$(\w+)\s*(?:,\s*\$(\w+)\s*)?\)\s*;$").unwrap();
     let space = Regex::new(r"\s+").unwrap();
     let (mut out, mut models) = (String::new(), BTreeSet::from(["User".to_string()]));
@@ -577,7 +600,8 @@ fn policies(inv: &Value, php: &Path) -> Option<(String, String)> {
             let rest = &src[c.get(0).unwrap().end()..];
             let Some(body) = balanced(rest, '{', '}') else { continue };
             let body = space.replace_all(body.trim_matches(['{', '}']).trim(), " ").into_owned();
-            let (name, user) = (&c[1], &c[2]);
+            // `viewAny(): bool` takes no user in PHP; Rust abilities always get one.
+            let (name, user) = (&c[1], c.get(2).map_or("_user", |m| m.as_str()));
             let model = c.get(3).map(|m| (m.as_str().to_string(), c[4].to_string()));
             if name == "before" {
                 fns.push(format!("    // PORT-TODO: the PHP policy has a before() hook: `{body}`; fold it into each ability\n"));
@@ -590,8 +614,10 @@ fn policies(inv: &Value, php: &Path) -> Option<(String, String)> {
                 }
                 None => format!("{user}: &User"),
             };
-            let rust = if let Some(o) = owns.captures(&body) {
-                // $chirp->user()->is($user) | $user->id === $chirp->user_id | $chirp->user_id === $user->id
+            let rust = if body == "return true;" || body == "return false;" {
+                body[7..body.len() - 1].to_string()
+            } else if let Some(o) = owns.captures(&body) {
+                // $chirp->user()->is($user) | $chirp->creator->is($user) | $user->id === $chirp->user_id | $chirp->user_id === $user->id
                 if let Some(m) = o.get(1) { format!("{}.id == {}.{}_id", &o[3], m.as_str(), &o[2]) }
                 else if let Some(u) = o.get(4) { format!("{}.id == {}.{}", u.as_str(), &o[5], &o[6]) }
                 else { format!("{}.id == {}.{}", &o[9], &o[7], &o[8]) }
@@ -850,6 +876,7 @@ struct Handler {
     uri: String,
     auth: bool,
     guest: bool,
+    verified: bool,
     api: bool,
 }
 
@@ -880,7 +907,7 @@ fn handlers(inv: &Value, models: &Models) -> (Vec<(String, String)>, String, Has
             names.insert(n.to_string(), format!("{module}::{func}"));
         }
         let api = r["middleware"].as_array().into_iter().flatten().any(|m| m == "api");
-        table.push(Handler { module: module.clone(), func: func.clone(), method, methods: crate::route_parity::php_methods(r), uri, auth: php_auth(r), guest: php_guest(r), api });
+        table.push(Handler { module: module.clone(), func: func.clone(), method, methods: crate::route_parity::php_methods(r), uri, auth: php_auth(r), guest: php_guest(r), verified: crate::route_parity::php_verified(r), api });
         let entry = by_module.entry(module).or_insert_with(|| (action.split('@').next().unwrap_or(action).to_string(), Vec::new()));
         if !entry.1.iter().any(|(_, f)| *f == func) {
             entry.1.push((r, func));
@@ -1019,14 +1046,20 @@ fn handlers(inv: &Value, models: &Models) -> (Vec<(String, String)>, String, Has
         };
         let open: Vec<String> = list.iter().filter(|h| !h.auth && !h.guest).map(|h| format!("    {}", line(h))).collect();
         let guests: Vec<String> = list.iter().filter(|h| h.guest && !h.auth).map(|h| format!("        {}", line(h))).collect();
-        let authed: Vec<String> = list.iter().filter(|h| h.auth).map(|h| format!("        {}", line(h))).collect();
+        let authed: Vec<String> = list.iter().filter(|h| h.auth && !h.verified).map(|h| format!("        {}", line(h))).collect();
+        let verified: Vec<String> = list.iter().filter(|h| h.auth && h.verified).map(|h| format!("        {}", line(h))).collect();
         let mut text = format!(
             "// Generated by larakiln codegen from the PHP route list. Routes behind `auth` in PHP are behind `Authenticate` here.\n{}{}use laravel::prelude::*;\n\nuse crate::http::handlers::{{{}}};\n\npub fn routes(route: &mut Router) {{\n",
-            match (authed.is_empty(), guests.is_empty()) {
-                (true, true) => "",
-                (false, true) => "use laravel::auth::Authenticate;\n",
-                (true, false) => "use laravel::auth::RedirectIfAuthenticated;\n",
-                (false, false) => "use laravel::auth::{Authenticate, RedirectIfAuthenticated};\n",
+            {
+                let mut names = Vec::new();
+                if !authed.is_empty() || !verified.is_empty() { names.push("Authenticate") }
+                if !guests.is_empty() { names.push("RedirectIfAuthenticated") }
+                if !verified.is_empty() { names.push("RequireVerifiedEmail") }
+                match names.len() {
+                    0 => String::new(),
+                    1 => format!("use laravel::auth::{};\n", names[0]),
+                    _ => format!("use laravel::auth::{{{}}};\n", names.join(", ")),
+                }
             },
             if list.iter().any(|h| h.methods.len() > 1) { "use laravel::http::Method;\n" } else { "" },
             modules.iter().copied().collect::<Vec<_>>().join(", ")
@@ -1039,6 +1072,9 @@ fn handlers(inv: &Value, models: &Models) -> (Vec<(String, String)>, String, Has
         }
         if !authed.is_empty() {
             text += &format!("\n    route.middleware(Authenticate).group(|route| {{\n{}\n    }});\n", authed.join("\n"));
+        }
+        if !verified.is_empty() {
+            text += &format!("\n    // PHP `verified` middleware: needs `#[derive(MustVerifyEmail)]` on User and a page marked #[laravel::auth::page(verification_notice)].\n    route.middleware(Authenticate).middleware(RequireVerifiedEmail).group(|route| {{\n{}\n    }});\n", verified.join("\n"));
         }
         text += "}\n";
         files.push((format!("src/routes/{file}.rs"), text));
@@ -1346,11 +1382,11 @@ mod tests {
     fn policies_translate_ownership_and_fail_closed() {
         let dir = std::env::temp_dir().join(format!("larakiln-policy-{}", std::process::id()));
         fs::create_dir_all(dir.join("app/Policies")).unwrap();
-        fs::write(dir.join("app/Policies/ChirpPolicy.php"), "<?php\nclass ChirpPolicy {\n public function update(User $user, Chirp $chirp): bool\n {\n return $chirp->user()->is($user);\n }\n public function delete(User $user, Chirp $chirp): bool { return $this->update($user, $chirp); }\n public function viewAny(User $user): bool { return $user->isAdmin(); }\n}\n").unwrap();
+        fs::write(dir.join("app/Policies/ChirpPolicy.php"), "<?php\nclass ChirpPolicy {\n public function update(User $user, Chirp $chirp): bool\n {\n return $chirp->user()->is($user);\n }\n public function delete(User $user, Chirp $chirp): bool { return $this->update($user, $chirp); }\n public function viewAny(User $user): bool { return $user->isAdmin(); }\n public function create(): bool\n {\n return true;\n }\n}\n").unwrap();
         let inv = serde_json::json!({"policies": [{"file": "app/Policies/ChirpPolicy.php", "id": "policy:ChirpPolicy"}]});
         let (_, text) = policies(&inv, &dir).unwrap();
         fs::remove_dir_all(&dir).ok();
-        for want in ["use crate::models::{Chirp, User};", "pub fn update(user: &User, chirp: &Chirp) -> bool {\n        user.id == chirp.user_id", "Self::update(user, chirp)", "pub fn view_any(user: &User) -> bool {\n        todo!(\"PORT-TODO: port `return $user->isAdmin();`\")"] {
+        for want in ["use crate::models::{Chirp, User};", "pub fn update(user: &User, chirp: &Chirp) -> bool {\n        user.id == chirp.user_id", "Self::update(user, chirp)", "pub fn view_any(user: &User) -> bool {\n        todo!(\"PORT-TODO: port `return $user->isAdmin();`\")", "pub fn create(_user: &User) -> bool {\n        true"] {
             assert!(text.contains(want), "missing {want:?} in:\n{text}");
         }
     }
@@ -1461,4 +1497,13 @@ mod tests {
         assert_eq!((ty("account_id"), ty("organization_id"), ty("id")), ("i32".into(), "i32".into(), "i64".into()));
     }
 
+
+    #[test]
+    fn authorize_resource_maps_actions_to_abilities() {
+        let src = "public function __construct() { $this->authorizeResource(Chirp::class, 'chirp'); }";
+        assert!(resource_hint(src, "update").contains("ChirpPolicy::update, &chirp)"));
+        assert!(resource_hint(src, "index").contains("ChirpPolicy::view_any)"));
+        assert_eq!(resource_hint(src, "custom"), "");
+        assert_eq!(resource_hint("class X {}", "update"), "");
+    }
 }

@@ -14,6 +14,12 @@
 | `Chirp::factory()->for($user)->create([...])` | `create!(Chirp::factory() { user: &author, message: ".." }).await?` |
 | Migration `foreignId('user_id')->constrained()->cascadeOnDelete()` | `table.foreign_id("user_id").constrained().cascade_on_delete()` |
 | Table name | snake plural of struct, or `#[model(table = "..")]` |
+| `use SoftDeletes` | **Not built in (0.1.4).** Keep the `deleted_at` column; list queries add `col("t.deleted_at").is_null()`, `?trashed=with` drops it, `only` uses `is_not_null()`; delete = `update!(m { deleted_at: Some(laravel::now()) })`, restore = `None::<Timestamp>`. Route binding already finds deleted rows (PHP's `withTrashed()` binding) (verified: Ping CRM) |
+| `->paginate(10)->withQueryString()->through(fn ..)` | `.paginate(10).await?.with_query_string().map(\|m\| json!({..}))`; serializes with `data`, `links`, `current_page`… like PHP (verified: Ping CRM) |
+| `scopeOrderByName` / `scopeFilter` | Inline the `order_by` / `filter` calls, or a `fn(db::Builder) -> db::Builder` helper; `filter(None)` is a no-op, so `Option<Condition>` maps `->when()` (verified: Ping CRM) |
+| `orWhereHas('organization', fn ($q) => $q->where('name', 'like', ..))` | Look the related ids up first, then `Contact::organization_id.is_in(ids)` inside the `\|` group (verified: Ping CRM) |
+| `getNameAttribute()` accessor | Compute it where the prop is built: `format!("{} {}", c.first_name, c.last_name)` (verified: Ping CRM) |
+| Model factory without a factory for a required `belongs_to` | Add `#[belongs_to]` + a small `XFactory`, or `create!` refuses to compile (verified: Ping CRM) |
 
 Relations are never lazy: reading an unloaded one panics → 500 naming the fix (`add .with(Chirp::user)`). Use `.with(..)`, `is_loaded()`, `try_loaded()`.
 PHP-written MariaDB timestamps read correctly into `Timestamp`.

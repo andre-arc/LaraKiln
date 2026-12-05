@@ -87,6 +87,11 @@ pub(crate) fn ignored(r: &Value, ignore: &[String]) -> Option<String> {
         .then(|| "built in: `.health(\"/up\")` in src/app.rs, not listed by route:list".into())
 }
 
+/// Behind `guest` (RedirectIfAuthenticated) in PHP.
+pub fn php_guest(r: &Value) -> bool {
+    r["middleware"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|m| m == "guest" || m.ends_with("RedirectIfAuthenticated"))
+}
+
 /// Every method a PHP route answers besides HEAD (`PUT|PATCH` → both). Older inventories only have `method`.
 pub fn php_methods(r: &Value) -> Vec<String> {
     let list: Vec<String> = r["methods"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();

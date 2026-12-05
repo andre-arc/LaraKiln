@@ -4,6 +4,10 @@
 | --- | --- |
 | `$request->validate(['message' => 'required\|string\|max:255'])` | `#[laravel::input] struct NewChirp { #[validate(required, max_length(255))] message: String }` and `Valid(input): Valid<NewChirp>` as the **last** handler arg |
 | `string` | the field type `String` |
+| `Rule::exists('organizations', 'id')` | `#[validate(exists(Organization::id))]` on an `Option<i32>` (the field type must match the column) (verified: Ping CRM) |
+| `Rule::exists(..)->where('account_id', Auth::user()->account_id)` | `exists(..)`'s `filter =` can't read the logged-in user: check it in the handler and `invalid!(organization_id => "The selected organization id is invalid.")` (verified: Ping CRM) |
+| `Rule::unique('users')->ignore($user->id)` on `PUT /users/{user}` | `unique(User::email, ignore = route("user"))` (verified: Ping CRM) |
+| `'photo' => ['nullable', 'image']` + `->store('users')` | `#[validate(image)] photo: Option<UploadedFile>`, then `file.store("users").await?` (filesystem.md) |
 | `max:255` (string) | `max_length(255)` |
 | `FormRequest::authorize()` returning true | `#[validate(anyone)]` |
 | Route behind `auth` | `#[validate(authenticated)]` |

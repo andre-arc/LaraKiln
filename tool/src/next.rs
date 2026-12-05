@@ -66,7 +66,9 @@ fn stubs(rust: &Path, id: &str) -> Vec<(String, Vec<String>)> {
         let Ok(text) = fs::read_to_string(&f) else { continue };
         let lines: Vec<&str> = text.lines().collect();
         let Some(start) = lines.iter().position(|l| marker(l).is_some_and(|m| m == id)) else { continue };
-        let end = lines.iter().skip(start + 1).position(|l| marker(l).is_some()).map_or(lines.len(), |n| start + 1 + n);
+        // One block may carry several markers in a row (codegen merges input structs with the same rules).
+        let body = (start + 1..lines.len()).find(|&n| marker(lines[n]).is_none()).unwrap_or(lines.len());
+        let end = lines.iter().skip(body).position(|l| marker(l).is_some()).map_or(lines.len(), |n| body + n);
         let rel = f.strip_prefix(rust).unwrap_or(&f).display().to_string();
         let todos = (start..end).filter(|&n| lines[n].contains("PORT-TODO")).map(|n| format!("{rel}:{}: {}", n + 1, short(lines[n].trim()))).collect();
         found.push((format!("{rel}:{}", start + 1), todos));

@@ -70,6 +70,8 @@ Answers "Does the Rust app answer every URL the PHP app does?" Run it after each
 
 Route parity proves the URLs exist, not that they behave the same; the ported tests do that.
 
+After the port, upgrading `laravel-rust` itself is not LaraKiln's job: Laravel ships an `upgrading-laravel-rust` agent skill (`.agents/skills/` in new apps) that follows the crate's `docs/upgrade.md`. Point the user to it.
+
 ## What the colours mean
 
 - **Green:** a mapping verified against the Laravel Rust docs (0.1.4–0.2.0) or the spike.

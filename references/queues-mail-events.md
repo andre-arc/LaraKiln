@@ -1,6 +1,6 @@
 # Queues, mail, events, notifications, scheduling
 
-Checked against the laravel-rust 0.1.4 and 0.2.0 docs (`queues.md`, `mail.md`, `events.md`, `notifications.md`, `scheduling.md`). Rows marked **verified** were ported and tested on chirper-tdd (Dec 2026); the rest is docs-only.
+Checked against the laravel-rust 0.1.4 and 0.2.0 docs (`queues.md`, `mail.md`, `events.md`, `notifications.md`, `scheduling.md`, `tasks.md`), and re-checked Dec 5, 2026 against `docs/` on GitHub's `0.x` branch (identical for these topics; every Rust API named below appears there). Rows marked **verified** were ported and tested on chirper-tdd (Dec 2026); the rest is docs-only.
 
 ## Jobs and queues
 
@@ -32,6 +32,8 @@ Checked against the laravel-rust 0.1.4 and 0.2.0 docs (`queues.md`, `mail.md`, `
 | `Queue::size()` | `queue::manager().sizes("database", "emails").await?` | `None` if driver can't count |
 | `QUEUE_CONNECTION` = `database` / `redis` / `sqs` / `sync` / `null` | `database` / `redis` (feature `redis`) / `sqs` (feature `sqs`) / `cloud` / `sync` / `discard` | `DB_QUEUE_TABLE`, `DB_QUEUE`, `REDIS_QUEUE` env vars; Redis queue keys are not prefixed |
 | `jobs` / `failed_jobs` / `job_batches` migrations | `laravel::queue::tables!();` in the jobs migration | Rust schema differs: `timestamp` columns, `failed_jobs.job_id` + `error`, new `job_batch_jobs` table; 0.2.0 indexes `jobs (queue, id)` |
+| `Concurrency::run([fn () => .., fn () => ..])` | `task::try_join!(a, b)?` (or `task::join!` when nothing returns `Result`); pass the futures without `.await` | Same thread, interleaved on I/O; blocking work goes to `task::spawn_blocking` (`tasks.md`) |
+| `defer(fn () => ..)` / `dispatch(fn () => ..)->afterResponse()` | `task::background(async move { ..; Ok(()) })?` | Not retried, lost if the process dies; use a queued job for anything that must happen (`tasks.md`) |
 | `Queue::fake()` | `queue::fake()` → `assert_pushed::<J>()`, `assert_pushed_times`, `assert_pushed_where` | |
 
 **Cutover rule: drain the PHP queue before switching workers.** The docs say nothing about reading PHP-pushed jobs. Rust resolves jobs by the name stored in the payload (the module path like `app::jobs::ProcessPodcast`, or `#[job(name = "..")]`) and deserializes fields with serde. PHP payloads hold `serialize()`d command objects, so Rust workers cannot run them. Stop PHP dispatching, run `php artisan queue:work --stop-when-empty`, and handle `failed_jobs` (retry or export them) in PHP. Then recreate the queue tables with the Rust migration and start `queue:work` on Rust. Do not point both workers at the same `jobs` table or Redis queue.

@@ -192,6 +192,17 @@ fn view(v: &Value) -> (&'static str, String) {
     }
 }
 
+/// Spatie's official Rust crates (`spatie-<name>` on crates.io, owner freekmurze), checked Dec 5, 2026.
+/// Only these count: look-alike `laravel-*` crates from other accounts are never mapped.
+const SPATIE_CRATES: &[&str] = &[
+    "laravel-activitylog", "laravel-analytics", "laravel-backup", "laravel-csp", "laravel-feed", "laravel-health",
+    "laravel-honeypot", "laravel-mailcoach-mailer", "laravel-mailcoach-sdk", "laravel-markdown", "laravel-medialibrary",
+    "laravel-missing-page-redirector", "laravel-newsletter", "laravel-og-image", "laravel-package-tools", "laravel-pdf",
+    "laravel-query-builder", "laravel-responsecache", "laravel-schedule-monitor", "laravel-site-search", "laravel-sitemap",
+    "laravel-slack-alerts", "laravel-sluggable", "laravel-stripe-webhooks", "laravel-suspicious-login", "laravel-tags",
+    "laravel-translatable", "laravel-webhook-client", "laravel-webhook-server",
+];
+
 fn package(p: &Value) -> (&'static str, String) {
     let name = p["name"].as_str().unwrap_or("");
     let dev = p["dev"] == true;
@@ -209,6 +220,10 @@ fn package(p: &Value) -> (&'static str, String) {
         "predis/predis" => ("green", "redis feature"),
         "league/flysystem-aws-s3-v3" => ("green", "s3 feature"),
         "resend/resend-laravel" => ("green", "built-in Resend mailer"),
+        "spatie/laravel-permission" => ("green", "official crate spatie-laravel-permission (Spatie): shares PHP's tables both ways; set #[model(morph = \"App\\\\Models\\\\User\")] (verified: PHP 6.25 ↔ crate 0.1.3)"),
+        n if n.strip_prefix("spatie/").is_some_and(|rest| SPATIE_CRATES.contains(&rest)) => {
+            return ("yellow", format!("official crate spatie-{} (Spatie, owner freekmurze) exists, not verified by LaraKiln yet: check its PHP-compatibility docs", &n[7..]));
+        }
         "laravel/sanctum" => ("yellow", "no built-in API tokens; use the Sanctum-compatible guard"),
         "tightenco/ziggy" => ("yellow", "frontend route() helper: route names become handler paths"),
         "laravel/chisel" => ("green", "starter-kit install-time feature stripper; nothing runs at request time"),
@@ -280,9 +295,11 @@ mod tests {
 
     #[test]
     fn unknown_packages_are_red_dev_tools_green() {
-        assert_eq!(package(&json!({"name": "spatie/laravel-permission", "dev": false})).0, "red");
         assert_eq!(package(&json!({"name": "pestphp/pest", "dev": true})).0, "green");
         assert_eq!(package(&json!({"name": "livewire/livewire", "dev": false})).0, "red");
+        assert_eq!(package(&json!({"name": "spatie/laravel-permission", "dev": false})).0, "green");
+        assert_eq!(package(&json!({"name": "spatie/laravel-medialibrary", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "spatie/laravel-not-a-crate", "dev": false})).0, "red");
     }
 
     #[test]

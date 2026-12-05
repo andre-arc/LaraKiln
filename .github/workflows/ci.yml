@@ -33,7 +33,7 @@ jobs:
       - run: cargo build --release --locked
         working-directory: tool
       - run: .github/scripts/codegen-compile.sh "$PWD/tool/target/release/larakiln" "$PWD/skeleton"
-      - run: cargo build --locked
+      - run: cargo build # no --locked: the skeleton ships without Cargo.lock, so this tests the newest laravel-rust like `laravel new` does
         working-directory: skeleton
         env:
           CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/skeleton/target # its config puts it under ~/.cargo, which isn't cached

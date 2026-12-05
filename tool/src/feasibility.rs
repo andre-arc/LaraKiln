@@ -49,6 +49,8 @@ fn score(section: &str, item: &Value) -> (&'static str, String) {
             Some("sanctum-tokens") => ("yellow", "keep tokens with the Sanctum-compatible RequestGuard (auth-sessions.md)".into()),
             _ => ("green", "PHP encrypted casts decrypt in Rust (Encrypted<T>)".into()),
         },
+        "events" => ("green", "#[derive(Event)] struct (add Queueable if a queued listener handles it); dispatch with .dispatch().await? (verified: Chirper)".into()),
+        "listeners" => ("green", "#[listener] fn; ShouldQueue → #[listener(queued)], models travel as keys (verified on the database queue: Chirper)".into()),
         "jobs" => ("yellow", "port as #[job]; drain the PHP queue before switching (serialized PHP payloads)".into()),
         "middleware" => ("yellow", "custom middleware: rewrite as async middleware".into()),
         "schedule" => ("green", "recurring tasks map one-to-one".into()),
@@ -300,6 +302,12 @@ mod tests {
         assert_eq!(package(&json!({"name": "spatie/laravel-permission", "dev": false})).0, "green");
         assert_eq!(package(&json!({"name": "spatie/laravel-medialibrary", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "spatie/laravel-not-a-crate", "dev": false})).0, "red");
+    }
+
+    #[test]
+    fn events_and_listeners_are_green() {
+        assert_eq!(score("events", &json!({"id": "event:ChirpCreated"})).0, "green");
+        assert_eq!(score("listeners", &json!({"id": "listener:SendChirpCreatedNotifications"})).0, "green");
     }
 
     #[test]

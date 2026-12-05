@@ -1,6 +1,6 @@
 # Queues, mail, events, notifications, scheduling
 
-Checked against the laravel-rust 0.1.4 and 0.2.0 docs (`queues.md`, `mail.md`, `events.md`, `notifications.md`, `scheduling.md`, `tasks.md`), and re-checked Dec 5, 2026 against `docs/` on GitHub's `0.x` branch (identical for these topics; every Rust API named below appears there). Rows marked **verified** were ported and tested on chirper-tdd (Dec 2026); the rest is docs-only.
+Checked against the laravel-rust 0.1.4 and 0.2.0 docs (`queues.md`, `mail.md`, `events.md`, `notifications.md`, `scheduling.md`, `tasks.md`), and re-checked Dec 5, 2026 against `docs/` on GitHub's `0.x` branch (identical for these topics; every Rust API named below appears there). Rows marked **verified** were ported and tested on chirper-tdd or Chirper (Dec 2026); the rest is docs-only.
 
 ## Jobs and queues
 
@@ -27,7 +27,7 @@ Checked against the laravel-rust 0.1.4 and 0.2.0 docs (`queues.md`, `mail.md`, `
 | `$this->batch()->add(..)` / `cancel()` | `attempt.add_to_batch(..)` / `attempt.cancel_batch()`; `queue::cancel_batch(id)` | |
 | `Bus::findBatch($id)` | `queue::find_batch(id).await?` → `Option<Batch>` | `Batch` is `Serialize` (`progress`, `total_jobs`, ..) |
 | `ShouldBeUnique` / `ShouldBeUniqueUntilProcessing` | none; nearest is `#[job(debounce_for = .., max_wait = ..)]` + `fn debounce_id(&self)` | Debounce keeps the **latest** dispatch, not the first: semantics differ, review per job |
-| `php artisan queue:work redis --queue=high,default --sleep=3 --max-jobs --max-time --stop-when-empty` | `laravel queue:work redis --queue=high,default ..` (same flags) | Extra `--concurrency=N`; prod binary: `./app queue:work` under systemd/Supervisor |
+| `php artisan queue:work redis --queue=high,default --sleep=3 --max-jobs --max-time --stop-when-empty` | `laravel queue:work redis --queue=high,default ..` (same flags; `--stop-when-empty` verified on the database queue) | Extra `--concurrency=N`; prod binary: `./app queue:work` under systemd/Supervisor |
 | `queue:restart`, `queue:pause`/`continue`, `queue:clear`, `queue:failed`, `queue:retry {id\|all}`, `queue:forget`, `queue:flush --hours`, `queue:retry-batch`, `queue:prune-batches` | same command names | Restart/pause need a shared cache store |
 | `Queue::size()` | `queue::manager().sizes("database", "emails").await?` | `None` if driver can't count |
 | `QUEUE_CONNECTION` = `database` / `redis` / `sqs` / `sync` / `null` | `database` / `redis` (feature `redis`) / `sqs` (feature `sqs`) / `cloud` / `sync` / `discard` | `DB_QUEUE_TABLE`, `DB_QUEUE`, `REDIS_QUEUE` env vars; Redis queue keys are not prefixed |
@@ -36,7 +36,7 @@ Checked against the laravel-rust 0.1.4 and 0.2.0 docs (`queues.md`, `mail.md`, `
 | `defer(fn () => ..)` / `dispatch(fn () => ..)->afterResponse()` | `task::background(async move { ..; Ok(()) })?` | Not retried, lost if the process dies; use a queued job for anything that must happen (`tasks.md`) |
 | `Queue::fake()` | `queue::fake()` → `assert_pushed::<J>()`, `assert_pushed_times`, `assert_pushed_where` | |
 
-**Cutover rule: drain the PHP queue before switching workers.** The docs say nothing about reading PHP-pushed jobs. Rust resolves jobs by the name stored in the payload (the module path like `app::jobs::ProcessPodcast`, or `#[job(name = "..")]`) and deserializes fields with serde. PHP payloads hold `serialize()`d command objects, so Rust workers cannot run them. Stop PHP dispatching, run `php artisan queue:work --stop-when-empty`, and handle `failed_jobs` (retry or export them) in PHP. Then recreate the queue tables with the Rust migration and start `queue:work` on Rust. Do not point both workers at the same `jobs` table or Redis queue.
+**Cutover rule: drain the PHP queue before switching workers.** The docs say nothing about reading PHP-pushed jobs. Rust resolves jobs by the name stored in the payload (the module path like `app::jobs::ProcessPodcast`, or `#[job(name = "..")]`) and deserializes fields with serde: a real Rust payload is JSON like `{"version":1,"job":"app::listeners::send_chirp_created_notifications","data":{"chirp":1}}` (seen on the database queue). PHP payloads hold `serialize()`d command objects, so Rust workers cannot run them. Stop PHP dispatching, run `php artisan queue:work --stop-when-empty`, and handle `failed_jobs` (retry or export them) in PHP. Then recreate the queue tables with the Rust migration and start `queue:work` on Rust. Do not point both workers at the same `jobs` table or Redis queue.
 
 ## Mail
 
@@ -74,15 +74,18 @@ Checked against the laravel-rust 0.1.4 and 0.2.0 docs (`queues.md`, `mail.md`, `
 
 | PHP | Laravel Rust | Notes |
 | --- | --- | --- |
-| Event class (`Dispatchable`) | `#[derive(Event)] pub struct OrderPlaced { .. }` in `src/events/` | Owned fields only |
+| Event class (`Dispatchable`) | `#[derive(Event)] pub struct OrderPlaced { .. }` in `src/events/` | Owned fields only; a model field works (verified: Chirper `ChirpCreated { chirp: Chirp }`) |
 | Listener class `handle(OrderPlaced $e)` | `#[listener] pub async fn send_receipt(event: Event<OrderPlaced>) -> laravel::Result<()>` in `src/listeners/` | Auto-discovered; may take `Inject<T>`, `Section<T>` |
 | `Event::listen(..)` in a provider | `.with_events(\|events, _config\| { events.listen(async \|event: Event<T>\| { .. }); })` in `src/app.rs` | Don't also `listen` a `#[listener]` fn (runs twice) |
-| `OrderPlaced::dispatch(..)` / `event(new ..)` / `Event::dispatch` | `OrderPlaced { .. }.dispatch().await?` | Sequential; first error stops the rest. Inside a transaction, listeners run after commit |
+| `OrderPlaced::dispatch(..)` / `event(new ..)` / `Event::dispatch` | `OrderPlaced { .. }.dispatch().await?` | Sequential; first error stops the rest. Inside a transaction, listeners run after commit (verified) |
+| Model `$dispatchesEvents = ['created' => ChirpCreated::class]` | Dispatch the event right after `create!` (keeps the event class and its listeners), or listen to `Created<Chirp>` directly | Explicit dispatch skips factories and seeders; `Created<M>` doesn't (verified: Chirper) |
 | `ShouldHandleEventsAfterCommit` | default behaviour | `#[listener(at_dispatch)]` to run inside the transaction |
 | (no PHP equivalent) | `.dispatch_background()?` | In-memory, no retry |
-| `implements ShouldQueue` listener + `$connection`, `$queue`, `$delay`, `$tries`, `$backoff` | `#[listener(queued, connection = "redis", queue = "emails", delay = 10.minutes(), tries = 3, backoff = 1.minutes())]` | Event must also derive `Queueable` |
+| `implements ShouldQueue` listener + `$connection`, `$queue`, `$delay`, `$tries`, `$backoff` | `#[listener(queued, connection = "redis", queue = "emails", delay = 10.minutes(), tries = 3, backoff = 1.minutes())]` | Event must also derive `Queueable`. A model field is stored as its key (`{"chirp":1}`) and reloaded by the worker (verified: database queue + `queue:work`) |
 | `shouldQueue()`, `failed()`, `middleware()` on a listener | unit struct + `#[listener(queued)] impl X { fn should_queue(e: &T), async fn handle(..), async fn failed(event, error), fn middleware(e: &T) }` | |
-| `Event::fake()` | `event::fake()` | |
+| `Event::fake()` | `event::fake()` | Stops queued listeners from being pushed too |
+| `Queue::assertPushed(CallQueuedListener::class, ..)` | `queue::fake()` + `assert_pushed_where::<Queued<listener_fn>>(\|job\| job.chirp.message == "..")` | (verified) |
+| Test one listener: `(new Listener)->handle($event)` | `app.listener(listener_fn, Event { .. }).await?` | Runs queued listeners inline (verified) |
 | `event(new Registered($user))` → Breeze's `SendEmailVerificationNotification` | `verification.send_link(&user).await?` in the handler | No listener needed (verified) |
 
 ## Notifications

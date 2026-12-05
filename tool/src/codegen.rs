@@ -188,14 +188,14 @@ impl Models {
                 let Some((_, _, rtable)) = self.list.iter().find(|(n, _, _)| n == related) else { continue };
                 match r["type"].as_str() {
                     Some("belongsTo") => {
-                        let fk = format!("{}_id", snake(r["name"].as_str().unwrap_or("")));
+                        let fk = r["foreign_key"].as_str().map(String::from).unwrap_or_else(|| format!("{}_id", snake(r["name"].as_str().unwrap_or(""))));
                         if let Some(t) = id_ty(&self.tables, rtable) {
                             fixes.push((table.clone(), fk, t));
                         }
                     }
                     Some("hasMany" | "hasOne") => {
                         if let Some(t) = id_ty(&self.tables, table) {
-                            fixes.push((rtable.clone(), format!("{}_id", snake(name)), t));
+                            fixes.push((rtable.clone(), r["foreign_key"].as_str().map(String::from).unwrap_or_else(|| format!("{}_id", snake(name))), t));
                         }
                     }
                     _ => {}
@@ -311,7 +311,10 @@ impl Models {
                     extra_uses.insert(format!("crate::models::{related}"));
                     let fk_nullable = columns.is_some_and(|cols| cols.iter().any(|c| c.name == format!("{}_id", snake(rname)) && c.nullable));
                     let target = if (kind == "belongsTo" && fk_nullable) || kind == "hasOne" { format!("Option<{related}>") } else { related.to_string() };
-                    body += &format!("    #[{a}]\n    pub {field}: {w}<{target}>,\n");
+                    // `hasMany(Chirp::class, 'creator_id')`: a key other than the one Laravel Rust derives needs naming.
+                    let derived = if kind == "belongsTo" { format!("{}_id", snake(rname)) } else { format!("{}_id", snake(name)) };
+                    let fk = r["foreign_key"].as_str().filter(|fk| *fk != derived).map(|fk| format!("(foreign_key = \"{fk}\")")).unwrap_or_default();
+                    body += &format!("    #[{a}{fk}]\n    pub {field}: {w}<{target}>,\n");
                 }
                 _ => body += &format!("    // PORT-TODO: `{rname}` is a `{kind}` relation to `{related}`; map it by hand (model-relationships.md).\n"),
             }
@@ -558,7 +561,7 @@ fn authorize_hints(inv: &Value, action: &str) -> String {
         let ability = ident(&c[2]);
         let (model, target) = match (c.get(3), c.get(4)) {
             (Some(v), _) => (studly(v.as_str()), format!(", &{}", ident(v.as_str()))),
-            (_, Some(m)) => (m.as_str().to_string(), String::new()),
+            (_, Some(m)) => (m.as_str().to_string(), ", ()".into()),
             _ => unreachable!(),
         };
         format!("    // PORT-TODO: PHP calls `{}('{}', ..)`: user.authorize(crate::policies::{model}Policy::{ability}{target}).await?;\n", &c[1], &c[2])
@@ -571,8 +574,8 @@ fn resource_hint(src: &str, method: &str) -> String {
     let model = &c[1];
     let var = c.get(2).map_or(snake(model), |m| m.as_str().to_string());
     let (ability, target) = match method {
-        "index" => ("view_any", String::new()),
-        "create" | "store" => ("create", String::new()),
+        "index" => ("view_any", ", ()".into()),
+        "create" | "store" => ("create", ", ()".into()),
         "show" => ("view", format!(", &{var}")),
         "edit" | "update" => ("update", format!(", &{var}")),
         "destroy" => ("delete", format!(", &{var}")),
@@ -721,6 +724,7 @@ fn column_stmt(php: &str) -> String {
     let cols = |a: &str| if a.trim().starts_with('[') { lit(a) } else { format!("[{}]", lit(a)) };
     let (first, args) = &calls[0];
     let mut extra = String::new();
+    let mut for_table: Option<String> = None;
     let head = match first.as_str() {
         "id" | "timestamps" | "timestampsTz" | "nullableTimestamps" | "softDeletes" | "softDeletesTz" | "rememberToken" => {
             let n = match first.as_str() { "timestampsTz" | "nullableTimestamps" => "timestamps", "softDeletesTz" => "soft_deletes", f => &snake(f) };
@@ -732,7 +736,15 @@ fn column_stmt(php: &str) -> String {
             }
             format!("{}({})", first, lit(&args[0]))
         }
-        "foreignIdFor" => format!("foreign_id(\"{}_id\")", snake(class_basename(args[0].trim_end_matches("::class")))),
+        // foreignIdFor(User::class, 'creator_id'): the column name is optional; constrained() means the model's table.
+        "foreignIdFor" => {
+            let class = class_basename(args[0].trim_end_matches("::class"));
+            for_table = Some(plural(&snake(class)));
+            match args.get(1) {
+                Some(name) => format!("foreign_id({})", lit(name)),
+                None => format!("foreign_id(\"{}_id\")", snake(class)),
+            }
+        }
         "enum" => format!("enumeration({})", args.iter().map(|a| lit(a)).collect::<Vec<_>>().join(", ")),
         "index" | "unique" | "primary" | "fullText" | "spatialIndex" | "foreign" if !args.is_empty() => format!("{}({})", snake(first), cols(&args[0])),
         "dropColumn" | "dropIndex" | "dropUnique" | "dropForeign" | "renameColumn" | "decimal" | "set" | "morphs" | "nullableMorphs"
@@ -757,6 +769,7 @@ fn column_stmt(php: &str) -> String {
         let (m, a) = &calls[i];
         let arg = a.first().map(|x| lit(x)).unwrap_or_default();
         out += &match m.as_str() {
+            "constrained" if a.is_empty() && for_table.is_some() => format!(".references(\"{}\")", for_table.as_deref().unwrap_or_default()),
             "nullable" | "unique" | "index" | "primary" | "unsigned" | "useCurrent" | "useCurrentOnUpdate" | "first" | "change" | "constrained"
             | "cascadeOnDelete" | "cascadeOnUpdate" | "restrictOnDelete" | "restrictOnUpdate" | "nullOnDelete" | "nullOnUpdate" | "noActionOnDelete"
                 if a.is_empty() => format!(".{}()", snake(m)),
@@ -814,8 +827,16 @@ fn input_struct(name: &str, req: &Value, auth: &str, models: &Models) -> String 
         }
         .to_string();
         let (mut out, mut todo) = (Vec::new(), Vec::new());
+        // 'unique:'.User::class is two tokens; join them.
+        let joined: Vec<String> = rs.iter().enumerate().filter_map(|(i, r)| match (*r, rs.get(i + 1)) {
+            ("unique:", Some(next)) if next.ends_with("::class") => Some(format!("unique:@{}", class_basename(next.trim_end_matches("::class")))),
+            (r, _) if r.ends_with("::class") && i > 0 && rs[i - 1] == "unique:" => None,
+            (r, _) => Some(r.to_string()),
+        }).collect();
+        let rs: Vec<&str> = joined.iter().map(String::as_str).collect();
         for r in &rs {
-            let (rule, arg) = r.split_once(':').map_or((*r, ""), |(a, b)| (a, b));
+            // `Password::defaults` is a class call, not `rule:arg`.
+            let (rule, arg) = if r.contains("::") { (*r, "") } else { r.split_once(':').map_or((*r, ""), |(a, b)| (a, b)) };
             let args: Vec<&str> = arg.split(',').filter(|a| !a.is_empty()).collect();
             let quoted = || args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ");
             match rule {
@@ -841,6 +862,16 @@ fn input_struct(name: &str, req: &Value, auth: &str, models: &Models) -> String 
                     out.push(match rule { "after" => "after_today", "before" => "before_today", "after_or_equal" => "today_or_after", _ => "today_or_before" }.into())
                 }
                 "after" | "before" | "after_or_equal" | "before_or_equal" => out.push(format!("{rule}({arg})")),
+                "unique" if args.first().is_some_and(|a| a.starts_with('@')) => out.push(format!("unique({}::{field})", &args[0][1..])),
+                // Password::defaults(): Laravel Rust's `password` rule, on a `Password` field (hashing.md).
+                "Password::defaults" => {
+                    out.push("password".into());
+                    ty = "laravel::hash::Password".into();
+                }
+                "current_password" => {
+                    out.push("current_password".into());
+                    ty = "laravel::hash::Password".into();
+                }
                 "unique" if !args.is_empty() => match models.by_table(args[0]) {
                     Some(model) => out.push(format!("unique({model}::{})", args.get(1).copied().unwrap_or(field.as_str()))),
                     None => todo.push(r.to_string()),
@@ -1096,22 +1127,39 @@ fn controller_uses(inv: &Value, class: &str, request: &str) -> bool {
 
 // ---------- views ----------
 
+/// Views, plus `components/*.blade.php` as one `components.html` of macros (templates.md "Components with macros").
 fn views(inv: &Value, php: &Path, names: &HashMap<String, String>) -> Vec<(String, String)> {
-    inv["views"].as_array().into_iter().flatten().filter_map(|v| {
+    let all: Vec<(String, String, String)> = inv["views"].as_array().into_iter().flatten().filter_map(|v| {
         let file = v["file"].as_str()?;
         let name = v["id"].as_str()?.trim_start_matches("view:");
-        let src = fs::read_to_string(php.join(file)).ok()?;
-        let out = format!("{{# Generated by larakiln codegen from {file}. Search for PORT-TODO. #}}\n{{# larakiln: view:{name} #}}\n{}", blade_to_jinja(&src, names));
-        Some((format!("resources/views/{}.html", name.replace('.', "/")), out))
-    }).collect()
+        Some((file.to_string(), name.to_string(), fs::read_to_string(php.join(file)).ok()?))
+    }).collect();
+    let (defs, pages): (Vec<_>, Vec<_>) = all.iter().partition(|(_, name, _)| name.starts_with("components."));
+    let props: crate::components::Props = defs.iter().map(|(_, name, src)| (name["components.".len()..].to_string(), crate::components::props(src, names))).collect();
+    let mut files: Vec<(String, String)> = pages.iter().map(|(file, name, src)| {
+        let (jinja, used) = crate::components::usages(&blade_to_jinja(src, names), &props, names);
+        // Imports go after `{% extends %}`, which must come first.
+        let jinja = if !used { jinja } else if let Some(rest) = jinja.strip_prefix('{').filter(|r| r.starts_with("% extends")) {
+            let end = rest.find("%}").map_or(0, |e| e + 3);
+            format!("{{{}\n{{% import \"components\" as ui %}}{}", &rest[..end], &rest[end..])
+        } else {
+            format!("{{% import \"components\" as ui %}}\n{jinja}")
+        };
+        (format!("resources/views/{}.html", name.replace('.', "/")), format!("{{# Generated by larakiln codegen from {file}. Search for PORT-TODO. #}}\n{{# larakiln: view:{name} #}}\n{jinja}"))
+    }).collect();
+    if !defs.is_empty() {
+        let macros: Vec<String> = defs.iter().map(|(_, name, src)| crate::components::definition(&name["components.".len()..], src, names, |b| blade_to_jinja(b, names))).collect();
+        files.push(("resources/views/components.html".into(), format!("{{# Generated by larakiln codegen from resources/views/components. Import with {{% import \"components\" as ui %}}. Search for PORT-TODO. #}}\n\n{}", macros.join("\n"))));
+    }
+    files
 }
 
-fn unquote(s: &str) -> String {
+pub(crate) fn unquote(s: &str) -> String {
     s.trim().trim_matches(['\'', '"']).to_string()
 }
 
 /// Splits `a, 'b, c', [d, e]` at top-level commas.
-fn split_args(s: &str) -> Vec<String> {
+pub(crate) fn split_args(s: &str) -> Vec<String> {
     let (mut out, mut cur, mut depth, mut quote) = (Vec::new(), String::new(), 0, None);
     for ch in s.chars() {
         match (quote, ch) {
@@ -1136,8 +1184,19 @@ fn split_args(s: &str) -> Vec<String> {
 }
 
 /// PHP expression → Jinja expression; the flag is true when something PHP-only is left.
-fn expr(e: &str, names: &HashMap<String, String>) -> (String, bool) {
+pub(crate) fn expr(e: &str, names: &HashMap<String, String>) -> (String, bool) {
     let mut s = e.trim().to_string();
+    // `__('Save')` with no lang files is the English text itself.
+    s = Regex::new(r#"(?:__|trans)\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\)"#).unwrap()
+        .replace_all(&s, |c: &regex::Captures| format!("{:?}", c.get(1).or(c.get(2)).unwrap().as_str().replace("\\'", "'").replace("\\\"", "\"")))
+        .into_owned();
+    // `$errors->get('f')`, `$errors->bag->get('f')` (validateWithBag): the field's message.
+    s = Regex::new(r"\$errors->(?:(\w+)->)?(?:get|first)\(\s*'([^']+)'\s*\)").unwrap()
+        .replace_all(&s, |c: &regex::Captures| match c.get(1) {
+            Some(bag) => format!("error(\"{}\", form=\"{}\")", &c[2], bag.as_str()),
+            None => format!("error(\"{}\")", &c[2]),
+        })
+        .into_owned();
     // The route list is known, so `Route::has('login')` is a constant.
     s = Regex::new(r#"Route::has\(\s*['"]([^'"]+)['"]\s*\)"#).unwrap()
         .replace_all(&s, |c: &regex::Captures| if names.contains_key(&c[1]) { "true" } else { "false" })
@@ -1165,7 +1224,8 @@ fn expr(e: &str, names: &HashMap<String, String>) -> (String, bool) {
     let allowed = ["route", "old", "url", "csrf_field", "vite", "session", "error", "asset", "date"];
     let code = Regex::new(r#""[^"]*""#).unwrap().replace_all(&s, "\"\"").into_owned(); // checks ignore string contents
     let calls_ok = Regex::new(r"(\w+)\(").unwrap().captures_iter(&code).all(|c| allowed.contains(&&c[1]));
-    let todo = unknown_route || php_date_format || code.contains("::") || code.contains("this.") || !calls_ok;
+    let php_only = code.contains("??") || Regex::new(r"\((array|int|string|bool|float)\)").unwrap().is_match(&code);
+    let todo = unknown_route || php_date_format || php_only || code.contains("::") || code.contains("this.") || !calls_ok;
     (s, todo)
 }
 
@@ -1307,8 +1367,8 @@ fn blade_to_jinja(src: &str, names: &HashMap<String, String>) -> String {
         rest = after;
     }
     out += rest;
-    let components = Regex::new(r"<(x-[\w.\-:]+|livewire:[\w.\-]+)").unwrap();
-    components.replace_all(&out, "{# PORT-TODO: Blade component <$1> #}<$1").into_owned()
+    // `<x-..>` components are handled by components::usages; Livewire tags have no mapping.
+    Regex::new(r"<(livewire:[\w.\-]+)").unwrap().replace_all(&out, "{# PORT-TODO: Livewire component <$1> #}<$1").into_owned()
 }
 
 #[cfg(test)]
@@ -1343,7 +1403,9 @@ mod tests {
             "age": ["nullable", "integer", "min:18"],
             "email": ["required", "email", "unique:users,email"],
             "role": ["in:admin,editor"],
-            "photo": ["image"]
+            "photo": ["image"],
+            "handle": ["required", "unique:", "User::class"],
+            "password": ["required", "confirmed", "Password::defaults"]
         }});
         let s = input_struct("NewChirp", &req, "authenticated", &models);
         assert!(s.contains("#[validate(authenticated)]\npub struct NewChirp"), "{s}");
@@ -1352,6 +1414,8 @@ mod tests {
         assert!(s.contains("#[validate(required, email, unique(User::email))]"), "{s}");
         assert!(s.contains("one_of(\"admin\", \"editor\")"), "{s}");
         assert!(s.contains("PORT-TODO: no verified mapping for image"), "{s}");
+        assert!(s.contains("#[validate(required, unique(User::handle))]"), "{s}");
+        assert!(s.contains("#[validate(required, confirmed, password)]\n    pub password: laravel::hash::Password,"), "{s}");
     }
 
     #[test]
@@ -1457,6 +1521,8 @@ mod tests {
         }
         assert!(column_stmt("$table->point('where')").starts_with("// PORT-TODO"));
         assert!(column_stmt("$table->foreign('x_id')").starts_with("// PORT-TODO"));
+        assert_eq!(column_stmt("$table->foreignIdFor(User::class, 'creator_id')->constrained()"), "table.foreign_id(\"creator_id\").references(\"users\");");
+        assert_eq!(column_stmt("$table->foreignIdFor(User::class)->constrained()"), "table.foreign_id(\"user_id\").references(\"users\");");
     }
 
     #[test]
@@ -1481,20 +1547,21 @@ mod tests {
         let col = |name: &str, ty: &str| Column { name: name.into(), ty: ty.into(), nullable: false, note: None, default: false };
         let mut models = Models {
             list: vec![
-                ("Account".into(), json!({"relations": [{"name": "contacts", "related": "Contact", "type": "hasMany"}]}), "accounts".into()),
+                ("Account".into(), json!({"relations": [{"name": "contacts", "related": "Contact", "type": "hasMany"}, {"name": "owned", "related": "Organization", "type": "hasMany", "foreign_key": "owner_id"}]}), "accounts".into()),
                 ("Contact".into(), json!({"relations": [{"name": "organization", "related": "Organization", "type": "belongsTo"}]}), "contacts".into()),
                 ("Organization".into(), json!({}), "organizations".into()),
             ],
             tables: HashMap::from([
                 ("accounts".into(), vec![col("id", "i32")]),
                 ("contacts".into(), vec![col("id", "i64"), col("account_id", "i64"), col("organization_id", "i64")]),
-                ("organizations".into(), vec![col("id", "i32")]),
+                ("organizations".into(), vec![col("id", "i32"), col("owner_id", "i64")]),
             ]),
             php: PathBuf::new(),
         };
         models.match_key_types();
         let ty = |c: &str| models.tables["contacts"].iter().find(|x| x.name == c).unwrap().ty.clone();
         assert_eq!((ty("account_id"), ty("organization_id"), ty("id")), ("i32".into(), "i32".into(), "i64".into()));
+        assert_eq!(models.tables["organizations"][1].ty, "i32", "hasMany(.., 'owner_id') types owner_id");
     }
 
 
@@ -1502,7 +1569,7 @@ mod tests {
     fn authorize_resource_maps_actions_to_abilities() {
         let src = "public function __construct() { $this->authorizeResource(Chirp::class, 'chirp'); }";
         assert!(resource_hint(src, "update").contains("ChirpPolicy::update, &chirp)"));
-        assert!(resource_hint(src, "index").contains("ChirpPolicy::view_any)"));
+        assert!(resource_hint(src, "index").contains("ChirpPolicy::view_any, ())"));
         assert_eq!(resource_hint(src, "custom"), "");
         assert_eq!(resource_hint("class X {}", "update"), "");
     }

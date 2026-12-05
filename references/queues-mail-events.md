@@ -1,6 +1,6 @@
 # Queues, mail, events, notifications, scheduling
 
-Checked against the laravel-rust 0.1.4 docs (`queues.md`, `mail.md`, `events.md`, `notifications.md`, `scheduling.md`). Not verified in a spike.
+Checked against the laravel-rust 0.1.4 docs (`queues.md`, `mail.md`, `events.md`, `notifications.md`, `scheduling.md`). Rows marked **verified** were ported and tested on chirper-tdd (Dec 2026); the rest is docs-only.
 
 ## Jobs and queues
 
@@ -57,6 +57,13 @@ Checked against the laravel-rust 0.1.4 docs (`queues.md`, `mail.md`, `events.md`
 | `config/mail.php` extra mailers | `src/config/mail.rs` `#[config::section] fn mail(env)` with `Mail::from_env(env).add_mailer(..)` | |
 | `Mail::fake()` | `mail::fake()` | |
 
+## Model observers (verified)
+
+| PHP | Laravel Rust | Notes |
+| --- | --- | --- |
+| `#[ObservedBy(ChirpObserver::class)]` / `Chirp::observe(..)` with `created()` | No model events in 0.1.4: run the observer's code in the handler, right after `create!` | Factories and seeders no longer trigger it; port a test that uses the factory as an HTTP test instead (verified) |
+| Observer sending a notification to everyone else | `notification::to(&others).queue(ChirpCreated { chirp }).await?` with `others = User::query().filter(User::id.ne(user.id)).get().await?` | Load the relations the mail needs first (`.with(Chirp::creator)`): channel methods are sync (verified) |
+
 ## Events and listeners
 
 | PHP | Laravel Rust | Notes |
@@ -70,20 +77,24 @@ Checked against the laravel-rust 0.1.4 docs (`queues.md`, `mail.md`, `events.md`
 | `implements ShouldQueue` listener + `$connection`, `$queue`, `$delay`, `$tries`, `$backoff` | `#[listener(queued, connection = "redis", queue = "emails", delay = 10.minutes(), tries = 3, backoff = 1.minutes())]` | Event must also derive `Queueable` |
 | `shouldQueue()`, `failed()`, `middleware()` on a listener | unit struct + `#[listener(queued)] impl X { fn should_queue(e: &T), async fn handle(..), async fn failed(event, error), fn middleware(e: &T) }` | |
 | `Event::fake()` | `event::fake()` | |
+| `event(new Registered($user))` → Breeze's `SendEmailVerificationNotification` | `verification.send_link(&user).await?` in the handler | No listener needed (verified) |
 
 ## Notifications
 
 | PHP | Laravel Rust | Notes |
 | --- | --- | --- |
-| `class InvoicePaid extends Notification` + `via()` + `toMail()` | struct + `#[notification] impl InvoicePaid { fn mail(&self, user: &User) -> impl Mailable }` | Channel methods are sync; preload data |
+| `class InvoicePaid extends Notification` + `via()` + `toMail()` | struct + `#[notification] impl InvoicePaid { fn mail(&self, user: &User) -> impl Mailable }` | Channel methods are sync; preload data (verified) |
+| `toMail()` returning `(new MailMessage)->subject(..)->greeting(..)->line(..)->action('Go', url('/'))` | A `#[derive(Mailable)] #[mail(subject = "New Chirp from {creator}", view = "mail.chirp-created")]` struct; the view extends `laravel::mail.message`: `<h1>` for the greeting, `<p>` per line, `mail.button("Go", url)` | `url('/')` → `laravel::url::to("/")`; `Str::limit($s, 50)` → take 50 chars + `...` (verified) |
+| `use Notifiable` on User | `impl ReceivesMail for User { fn mail_address(&self) -> Option<Address> }` plus `impl From<&User> for Address` (verification and reset mails need it) | (verified) |
 | `toVonage()` / SMS | `fn sms(&self, u: &User) -> String` or `sms::Message` | See `sms.md` |
 | `toSlack()` | `fn slack(&self, t: &Team) -> laravel::Result<slack::Message>` | See `slack.md` |
 | `via($notifiable)` conditional | `fn channels(&self, u: &User, channels: &mut Selected<Self, User>) { channels.add(Mail); .. }` | Sync, can't query the DB |
 | `routeNotificationForMail` / `ForVonage` / `ForSlack` | `impl ReceivesMail` (`mail_address`), `ReceivesSms` (`sms_number`), `ReceivesSlack` (`slack_route`) for the notifiable | `None` skips the channel |
 | Custom channel class | `#[notification::channel(name = "..")] impl X { async fn send(route, msg) }` + `#[via(X)]` method + `impl Receives<X>` | |
 | `$user->notify(..)` / `Notification::send($users, ..)` | `notification::to(&user).send(InvoicePaid { .. }).await?` | Slices/`Vec`/relations accepted |
-| `implements ShouldQueue` notification | `notification::to(&u).queue(..).delay(..).on_queue(..).await?` | One job per notifiable × channel |
-| `Notification::fake()` | `notification::fake()` | |
+| `implements ShouldQueue` notification | `notification::to(&u).queue(..).delay(..).on_queue(..).await?` | One job per notifiable × channel (verified) |
+| `Notification::fake()` + `assertSentTo($user, X::class)` / `assertNotSentTo` | `notification::fake()` + `assert_sent_to_where::<X>(&user, \|sent\| sent.queued() && sent.mail().is_some_and(..))` / `assert_not_sent_to` | The fake renders the mail, so a broken view fails the test (verified) |
+| `Notification::assertSentTo($user, VerifyEmail::class)` / `ResetPassword::class` | `mail::fake()` + `assert_queued_where::<VerificationEmail>(..)` / `ResetPasswordEmail`: these are mailables in Rust, not notifications | Read the link or token from `mail.queued::<VerificationEmail>()[0].mailable().url` (verified) |
 
 ## Scheduling
 

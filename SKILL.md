@@ -46,7 +46,7 @@ Answers "In what order do we port it?" Run after `/port-audit`.
 1. `larakiln manifest inventory.json --out PORTING.md` (next to `inventory.json`, never inside the PHP app). It re-scores the inventory and writes the checklist in dependency order: data and packages, models and policies, input structs, views, routes grouped by controller, background work, tests. Red items go to a separate **Blocked** list and aren't part of the plan.
 2. Show the user the progress line, the phase headings with item counts, and the Blocked list. For each blocked item, explain the options from `references/livewire-filament.md` or `references/packages.md`; the user decides.
 3. Commit `PORTING.md` to the Rust app's repo. It's the shared state between sessions: tick an item (`- [x]`) only when its Rust code compiles and its ported tests pass. Re-running `larakiln manifest` after a new audit keeps every tick.
-4. Once the user has a Rust app (`laravel new <name> --rust`), run `larakiln codegen inventory.json --rust <rust-app>`. It writes models (columns from the PHP migrations, casts, relations), policies, Rust migrations for the test database, input structs, handler stubs (with each PHP `authorize` call as a `PORT-TODO`), the route file and Blade → Jinja views, and never overwrites an existing file. Follow the wiring steps in `<rust-app>/larakiln-codegen.md`, then `cargo build`. Every guess is marked `PORT-TODO`; resolve those while working through `PORTING.md`, not all at once.
+4. Once the user has a Rust app (`laravel new <name> --rust`), run `larakiln codegen inventory.json --rust <rust-app>`. It writes models (columns from the PHP migrations, casts, relations), policies, Rust migrations for the test database, input structs, handler stubs (with each PHP `authorize` call as a `PORT-TODO`), the route file (with `auth`, `guest` and `verified` groups), and Blade → Jinja views with Blade components as Jinja macros, and never overwrites an existing file. Follow the wiring steps in `<rust-app>/larakiln-codegen.md`, then `cargo build`. Every guess is marked `PORT-TODO`; resolve those while working through `PORTING.md`, not all at once.
 
 ## /port-next
 
@@ -66,7 +66,7 @@ Answers "Does the Rust app answer every URL the PHP app does?" Run it after each
 
 1. `larakiln route-parity inventory.json --rust <rust-app>`. It runs `cargo run -q -- route:list --json` in the Rust app (`--rust-cmd laravel` if the Laravel CLI is installed) and compares method + URI (parameter names may differ) with the PHP routes in the inventory.
 2. Pass `--ignore <prefix>` for each path the user decided to keep in PHP (for example `--ignore /admin --ignore /livewire`). Blocked routes, `/up` (built in) and framework routes such as `/storage/{path}` are skipped automatically and listed with the reason.
-3. Exit code 1 means routes are missing or there's an **auth gap**: a route behind `auth` in PHP has no `Authenticate` middleware in Rust. Treat an auth gap as a security bug and fix it before anything else.
+3. Exit code 1 means routes are missing or there's an **auth gap**: a route behind `auth` in PHP has no `Authenticate` middleware in Rust, or one behind `verified` has no `RequireVerifiedEmail`. Treat an auth gap as a security bug and fix it before anything else.
 
 Route parity proves the URLs exist, not that they behave the same; the ported tests do that.
 

@@ -19,6 +19,10 @@
 | `scopeOrderByName` / `scopeFilter` | Inline the `order_by` / `filter` calls, or a `fn(db::Builder) -> db::Builder` helper; `filter(None)` is a no-op, so `Option<Condition>` maps `->when()` (verified: Ping CRM) |
 | `orWhereHas('organization', fn ($q) => $q->where('name', 'like', ..))` | Look the related ids up first, then `Contact::organization_id.is_in(ids)` inside the `\|` group (verified: Ping CRM) |
 | `getNameAttribute()` accessor | Compute it where the prop is built: `format!("{} {}", c.first_name, c.last_name)` (verified: Ping CRM) |
+| `hasMany(Chirp::class, 'creator_id')` / `belongsTo(User::class)` on `creator` | `#[has_many(foreign_key = "creator_id")]` / `#[belongs_to] pub creator: BelongsTo<User>` (`creator_id` is derived) — codegen reads the key (verified: chirper-tdd) |
+| Migration `foreignIdFor(User::class, 'creator_id')->constrained()` | `table.foreign_id("creator_id").references("users")` (`constrained()` would guess `creators`) (verified) |
+| Factory state `past()` / `updated()` with `->state([..])` | `pub fn past(self) -> Self { self.state(\|c, fake\| { let at = fake.past(30.days()); c.created_at(at).updated_at(at) }) }` on the factory struct (verified) |
+| `fake()->catchPhrase()` | `fake.sentence()` (no twin) |
 | Model factory without a factory for a required `belongs_to` | Add `#[belongs_to]` + a small `XFactory`, or `create!` refuses to compile (verified: Ping CRM) |
 
 Relations are never lazy: reading an unloaded one panics → 500 naming the fix (`add .with(Chirp::user)`). Use `.with(..)`, `is_loaded()`, `try_loaded()`.

@@ -53,9 +53,24 @@ fn score(section: &str, item: &Value) -> (&'static str, String) {
         "middleware" => ("yellow", "custom middleware: rewrite as async middleware".into()),
         "schedule" => ("green", "recurring tasks map one-to-one".into()),
         "tests" => ("green", "port as #[laravel::test]; doubles as a parity check".into()),
+        "notifications" => notification(item),
+        "mail" => ("green", "#[derive(Mailable)] with a view extending laravel::mail.message (verified: chirper-tdd)".into()),
         "observers" => ("yellow", "no model events in Laravel Rust 0.1.4: run the observer's code after the create!/update! call, or dispatch an event there".into()),
         "policies" => ("green", "#[policy] impl in the model file".into()),
         _ => ("yellow", "no reference mapping verified yet".into()),
+    }
+}
+
+/// Mail notifications are verified (chirper-tdd's queued ChirpCreated); other channels aren't.
+fn notification(n: &Value) -> (&'static str, String) {
+    let channels: Vec<&str> = n["channels"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let other: Vec<&str> = channels.iter().copied().filter(|c| *c != "mail").collect();
+    if channels.is_empty() {
+        ("yellow", "channels chosen at runtime (via() isn't a plain list); check each one".into())
+    } else if other.is_empty() {
+        ("green", "#[notification] with a mail() method; queue with notification::to(..).queue(..) (verified)".into())
+    } else {
+        ("yellow", format!("channel(s) without a verified mapping: {} (queues-mail-events.md)", other.join(", ")))
     }
 }
 
@@ -134,6 +149,9 @@ fn request(r: &Value) -> (&'static str, String) {
         .flat_map(|(_, rules)| rules.as_array().cloned().unwrap_or_default())
         .filter_map(|rule| {
             let rule = rule.as_str()?.to_string();
+            if rule.ends_with("::class") {
+                return None; // the table of 'unique:'.User::class, not a rule of its own
+            }
             let name = if rule.contains("::") { rule.clone() } else { rule.split(':').next().unwrap_or("").to_string() };
             (!KNOWN_RULES.contains(&name.as_str())).then_some(name)
         })
@@ -152,6 +170,7 @@ const KNOWN_DIRECTIVES: &[&str] = &[
     "@vite", "@inertia", "@inertiaHead", "@include",
     "@extends", "@section", "@endsection", "@yield", "@if", "@elseif", "@else", "@endif", "@unless", "@endunless",
     "@foreach", "@endforeach", "@csrf", "@method", "@error", "@enderror",
+    "@auth", "@endauth", "@guest", "@endguest", "@isset", "@endisset", "@props",
 ];
 
 fn view(v: &Value) -> (&'static str, String) {
@@ -161,10 +180,8 @@ fn view(v: &Value) -> (&'static str, String) {
     if directives.iter().any(|d| d.starts_with("@livewire")) || components.iter().any(|c| c.starts_with("livewire:")) {
         return ("red", "Livewire component; no Rust equivalent".into());
     }
+    // `<x-..>` usages become macro calls (codegen, components.rs); a component's own `@php` logic stays yellow below.
     let mut todo: Vec<String> = directives.into_iter().filter(|d| !KNOWN_DIRECTIVES.contains(&d.as_str())).collect();
-    if !components.is_empty() {
-        todo.push(format!("{} Blade component(s)", components.len()));
-    }
     if v["raw_echo"] == true {
         todo.push("{!! !!}".into());
     }

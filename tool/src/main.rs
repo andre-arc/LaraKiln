@@ -1,5 +1,6 @@
 mod audit;
 mod codegen;
+mod components;
 mod feasibility;
 mod manifest;
 mod next;

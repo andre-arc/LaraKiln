@@ -9,6 +9,12 @@
 | `Rule::unique('users')->ignore($user->id)` on `PUT /users/{user}` | `unique(User::email, ignore = route("user"))` (verified: Ping CRM) |
 | `'photo' => ['nullable', 'image']` + `->store('users')` | `#[validate(image)] photo: Option<UploadedFile>`, then `file.store("users").await?` (filesystem.md) |
 | `max:255` (string) | `max_length(255)` |
+| `'unique:'.User::class` | `unique(User::email)` (the field's own column) — codegen joins the two tokens (verified: chirper-tdd) |
+| `Rules\Password::defaults()` | `#[validate(password)]` on a `laravel::hash::Password` field (verified) |
+| `'current_password'` | `#[validate(current_password)]` on a `Password` field (verified) |
+| `Rule::unique(User::class)->ignore($this->user()->id)` | `unique(User::email, ignore = user)` (verified) |
+| `lowercase` | `lowercase` (fails on upper case, like PHP); `#[transform(lowercase)]` would change the value instead |
+| `$request->validateWithBag('userDeletion', [..])` | `#[validate(authenticated, form = "userDeletion")]`; tests use `.assert_invalid_in("userDeletion", &["password"])` (verified) |
 | `FormRequest::authorize()` returning true | `#[validate(anyone)]` |
 | Route behind `auth` | `#[validate(authenticated)]` |
 | `Gate::authorize('update', $chirp)` before validating | `#[validate(authorize(ChirpPolicy::update, route("chirp")))]` on the input struct |

@@ -12,6 +12,13 @@
 | `Auth::logout()` + `session()->invalidate()` + `regenerateToken()` | `auth.logout().await?` does all three; add `inertia.clear_history()` on Inertia apps | Yes (Ping CRM) |
 | `->name('login')` route | `#[laravel::auth::page(login)]` on its handler, or `Authenticate` has nowhere to send guests | Yes |
 | `auth()->user()` on a page guests also see | `auth: Auth<User>` then `auth.user().await?` (`Option<User>`); `Authenticated<User>` would turn guests away | Yes (Chirper) |
+| `implements MustVerifyEmail` + `verified` middleware | `#[derive(Authenticatable, MustVerifyEmail)]` + `route.middleware(Authenticate).middleware(RequireVerifiedEmail)`; mark the notice page `#[laravel::auth::page(verification_notice)]` and the link handler `verify_email` | Codegen does all three (verified: chirper-tdd) |
+| `VerifyEmailController` (`hasVerifiedEmail()` early return, `markEmailAsVerified()`) | `if !user.has_verified_email() { verification.verify().await?; }` | `verify()` alone sets `email_verified_at` again on a second click; keep PHP's early return (verified) |
+| `Password::sendResetLink` / `Password::reset` (Breeze) | `passwords.send_reset_link(&email)` / `passwords.reset(&email, &token, &password)` on `Passwords<User>`; reset page marked `reset_password` | Rust never says "no account with that email" (PHP's `passwords.user` does) (verified) |
+| `ConfirmablePasswordController` (`Auth::guard('web')->validate`) | `auth.validate(&user.email, &form.password)` → `invalid!(password => ..)`, then `session.put("auth.password_confirmed_at", ..)` | (verified) |
+| `validateWithBag('updatePassword', ['current_password' => 'current_password', ..])` + `update([password => Hash::make(..)])` | `#[validate(authenticated, form = "updatePassword")]` with `current_password: Password` + `auth.update_password(&form.password)` | Also logs out other devices (verified) |
+| `ProfileController@destroy` (`Auth::logout()`, `$user->delete()`) | `auth.logout().await?; user.delete().await?;` | (verified) |
+| Breeze's throttled login (`auth.throttle` validation error on `email`) | `if let Err(limited) = rate_limit::check(&key, limit).await? { invalid!(email => ..) }` | `??` would answer 429 instead; PHP answers a validation error (verified) |
 | Sessions | Not shareable with PHP (Rust signs a password-hash fingerprint into each session). Users log in once after cutover | Docs |
 
 ## Sanctum-compatible guard

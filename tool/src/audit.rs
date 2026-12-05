@@ -136,7 +136,7 @@ fn models(app: &Path) -> Vec<Value> {
     let class = Regex::new(r"class\s+(\w+)\s+extends\s+(Model|Authenticatable|Pivot|MorphPivot|User)\b").unwrap();
     let table = Regex::new(r#"\$table\s*=\s*['"](\w+)['"]"#).unwrap();
     let relation = Regex::new(
-        r"function\s+(\w+)\s*\([^)]*\)[^{]*\{\s*return\s+\$this->(belongsTo|hasMany|hasOne|belongsToMany|morphTo|morphMany|morphOne|morphToMany|morphedByMany|hasManyThrough|hasOneThrough)\(\s*([\w\\]+)?",
+        r"function\s+(\w+)\s*\([^)]*\)[^{]*\{\s*return\s+\$this->(belongsTo|hasMany|hasOne|belongsToMany|morphTo|morphMany|morphOne|morphToMany|morphedByMany|hasManyThrough|hasOneThrough)\(\s*([\w\\]+)?(?:::class)?\s*(?:,\s*['\x22](\w+)['\x22])?",
     )
     .unwrap();
     let cast = Regex::new(r#"['"](\w+)['"]\s*=>\s*(?:['"]([\w:\\,]+)['"]|([\w\\]+)::class)"#).unwrap();
@@ -151,7 +151,13 @@ fn models(app: &Path) -> Vec<Value> {
                 .collect();
             let relations: Vec<Value> = relation
                 .captures_iter(&src)
-                .map(|r| json!({ "name": &r[1], "type": &r[2], "related": r.get(3).map(|m| short(m.as_str())) }))
+                .map(|r| {
+                    let mut rel = json!({ "name": &r[1], "type": &r[2], "related": r.get(3).map(|m| short(m.as_str())) });
+                    if let Some(fk) = r.get(4) {
+                        rel["foreign_key"] = json!(fk.as_str());
+                    }
+                    rel
+                })
                 .collect();
             Some(json!({
                 "id": format!("model:{}", &c[1]),
@@ -265,9 +271,14 @@ fn classes(app: &Path, dir: &str, kind: &str) -> Vec<Value> {
 fn background(app: &Path) -> std::collections::HashMap<&'static str, Vec<Value>> {
     let class = Regex::new(r"(?m)^\s*(final\s+|abstract\s+)?class\s+(\w+)(?:\s+extends\s+([\w\\]+))?(?:\s+implements\s+([\w\\,\s]+?))?\s*\{").unwrap();
     let files: Vec<(String, String)> = php_files(app, "app").collect();
+    let via_list = Regex::new(r"function\s+via\([^)]*\)[^{]*\{[^}]*?return\s*\[([^\]]*)\]").unwrap();
     let mut parent = std::collections::HashMap::new();
+    let mut via: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     for (_, src) in &files {
         if let Some(c) = class.captures(src) {
+            if let Some(v) = via_list.captures(src) {
+                via.insert(c[2].to_string(), v[1].split(',').map(|x| x.trim().trim_matches(['\'', '"']).to_string()).filter(|x| !x.is_empty()).collect());
+            }
             if let Some(p) = c.get(3) {
                 parent.insert(c[2].to_string(), p.as_str().rsplit('\\').next().unwrap_or("").to_string());
             }
@@ -313,6 +324,20 @@ fn background(app: &Path) -> std::collections::HashMap<&'static str, Vec<Value>>
         let mut item = json!({ "id": format!("{kind}:{name}"), "file": rel });
         if queued {
             item["queued"] = json!(true);
+        }
+        // `via()` returning ['mail', 'database'], here or in a parent: the channels decide what has a Rust mapping.
+        if kind == "notification" {
+            let mut n = name.to_string();
+            for _ in 0..10 {
+                if let Some(ch) = via.get(&n) {
+                    item["channels"] = json!(ch);
+                    break;
+                }
+                match parent.get(&n) {
+                    Some(p) => n = p.clone(),
+                    None => break,
+                }
+            }
         }
         out.entry(kind).or_default().push(item);
     }
@@ -477,7 +502,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("larakiln-bg-{}", std::process::id()));
         let files = [
             ("app/App/MailNotification.php", "abstract class MailNotification extends Notification implements ShouldQueue {}"),
-            ("app/Activity/PageCreated.php", "class PageCreated extends MailNotification {}"),
+            ("app/Activity/PageCreated.php", "class PageCreated extends MailNotification\n{\n    public function via(): array\n    {\n        return ['mail', 'database'];\n    }\n}"),
             ("app/Activity/DispatchWebhookJob.php", "class DispatchWebhookJob implements ShouldQueue\n{\n    public function handle(): void {}\n}"),
             ("app/Observers/ChirpObserver.php", "class ChirpObserver\n{\n}"),
             ("app/Models/Chirp.php", "class Chirp extends Model {}"),
@@ -490,6 +515,7 @@ mod tests {
         fs::remove_dir_all(&dir).ok();
         let ids = |k: &str| bg.get(k).into_iter().flatten().map(|i| i["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert_eq!(ids("notification"), ["notification:PageCreated"]);
+        assert_eq!(bg["notification"][0]["channels"], json!(["mail", "database"]));
         assert_eq!(ids("job"), ["job:DispatchWebhookJob"]);
         assert_eq!(ids("observer"), ["observer:ChirpObserver"]);
         assert_eq!(bg.len(), 3, "models and abstract bases aren't background work");

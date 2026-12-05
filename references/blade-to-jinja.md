@@ -31,7 +31,15 @@ Verified on laravel-rust 0.1.4 (Chirper spike, Dec 2026). Views are `.html` file
 | `@vite('resources/js/app.js')` | `{{ vite("resources/js/app.js") }}` | |
 | `@inertia` / `@inertiaHead` (root view) | `{{ inertia }}` / `{{ inertia_head }}` in `resources/views/app.html` | The Rust skeleton ships this root view |
 | `session('status')` | `session("status")` | |
+| `{{ __('Save') }}`, `__("You're in")` | `{{ "Save" }}` | No lang files: the English text itself. Codegen does it |
+| `@foreach ($chirps as $chirp)` over `->paginate()` | `{% for chirp in chirps.data %}` | A paginator renders as an object; rows are under `data`, links under `links` (verified: chirper-tdd) |
+| `$errors->get('f')`, `$errors->updatePassword->get('f')` | `error("f")`, `error("f", form="updatePassword")` | The bag is the input struct's `form = ".."` (verified) |
+| `<x-app-layout>` + `<x-slot name="header">` | `{% extends "layouts.app" %}` + `{% block header %}` / `{% block content %}` | Breeze's class layouts; codegen does it. The layout reads `user` from the page (no `Auth::user()` in templates) |
+| `<x-input-label for="email" :value="__('Email')" />` | `{{ ui.input_label(value="Email", attrs={"for": "email"}) }}` | `@props` become keyword args, other attributes go in `attrs`. Needs `{% import "components" as ui %}` (codegen adds it) |
+| `<x-primary-button class="ms-3">Log in</x-primary-button>` | `{% call ui.primary_button(attrs={"class": "ms-3"}) %}Log in{% endcall %}` | `$slot` is `caller()` |
+| `<x-dropdown><x-slot name="trigger">..</x-slot>..</x-dropdown>` | `{% set trigger %}..{% endset %}{{ ui.dropdown(trigger, content) }}` | Named slots are arguments |
+| `components/x.blade.php` with `@props` and `{{ $attributes->merge(['class' => '..']) }}` | `{% macro x(prop, attrs={}) %}<b {{ attributes(attrs).merge(class="..") }}>` in `resources/views/components.html` | Codegen writes the macros; `@php` blocks stay a PORT-TODO (verified on Breeze's 14 components) |
 
-Unmapped → `PORT-TODO` (yellow): `@php`, custom directives, view composers, `@inject`, components with slots (see templates.md "Components with macros").
+Unmapped → `PORT-TODO` (yellow): `@php`, custom directives, view composers, `@inject`, class components other than `*-layout`.
 
 Template strings aren't compile-checked: a wrong `route("..")` only fails at render. Every view needs a rendering test.

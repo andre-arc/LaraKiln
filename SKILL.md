@@ -35,7 +35,7 @@ Answers "Will this app port, and how much work is it?" Writes nothing to the PHP
 3. Score it and show the report:
    `larakiln feasibility inventory.json`
 
-Present the report to the user as is: the verdict, the per-section table, then blockers (red) and items that need a human (yellow). For each red package, say it has no verified mapping yet; do not suggest a crate unless the user asks, and then mark it unverified and check its crates.io owners first (`references/packages.md`).
+Present the report to the user as is: the verdict, the per-section table, then blockers (red) and items that need a human (yellow). For each red package, say it has no verified mapping yet and where the app uses it (the report lists the files, when `vendor/` is installed), so the user can judge it as one feature to port, keep in PHP or drop; do not suggest a crate unless the user asks, and then mark it unverified and check its crates.io owners first (`references/packages.md`).
 
 If the report notes routes couldn't be listed, tell the user how to fix `--php` and re-run; don't guess routes from the route files.
 

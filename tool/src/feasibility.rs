@@ -242,6 +242,18 @@ fn package(p: &Value) -> (&'static str, String) {
     (status, reason.into())
 }
 
+/// Where a package is used, so a red package reads as one feature to port or drop.
+fn usage(item: &Value) -> String {
+    let Some(files) = item["used_in"].as_array() else { return String::new() };
+    let names: Vec<String> = files.iter().take(3).map(|f| format!("`{}`", f.as_str().unwrap_or("?"))).collect();
+    match files.len() {
+        0 => ". Not referenced in app code: check config and service providers, then consider dropping it".into(),
+        1 => format!(". Used in 1 file: {}", names[0]),
+        n if n <= 3 => format!(". Used in {n} files: {}", names.join(", ")),
+        n => format!(". Used in {n} files: {} (+{} more)", names.join(", "), n - 3),
+    }
+}
+
 fn report(inv: &Value) -> String {
     let mut out = String::new();
     let app = &inv["app"];
@@ -283,7 +295,7 @@ fn report(inv: &Value) -> String {
         if !items.is_empty() {
             out += &format!("## {} ({})\n\n", if status == "red" { "Blockers" } else { "Needs a human" }, items.len());
             for i in items {
-                out += &format!("- `{}`: {}\n", i["id"].as_str().unwrap_or("?"), i["reason"].as_str().unwrap_or(""));
+                out += &format!("- `{}`: {}{}\n", i["id"].as_str().unwrap_or("?"), i["reason"].as_str().unwrap_or(""), usage(i));
             }
             out += "\n";
         }
@@ -308,6 +320,14 @@ mod tests {
         assert_eq!(package(&json!({"name": "intervention/image", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "league/commonmark", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "dompdf/dompdf", "dev": false})).0, "yellow");
+    }
+
+    #[test]
+    fn package_usage_lists_files() {
+        assert_eq!(usage(&json!({})), "");
+        assert!(usage(&json!({"used_in": []})).contains("Not referenced"));
+        assert_eq!(usage(&json!({"used_in": ["app/A.php"]})), ". Used in 1 file: `app/A.php`");
+        assert_eq!(usage(&json!({"used_in": ["a", "b", "c", "d", "e"]})), ". Used in 5 files: `a`, `b`, `c` (+2 more)");
     }
 
     #[test]

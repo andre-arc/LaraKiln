@@ -36,7 +36,7 @@
 | `tightenco/ziggy` | yellow | Same freeze as Wayfinder: `php artisan ziggy:generate` writes the route list that `ziggy-js` reads; commit it and drop `@routes` from the Blade root view. Not run: no corpus app uses Ziggy |
 | `laravel/chisel` | green | Install-time tool that strips starter-kit features; not used at runtime |
 | `laravel/wayfinder` | yellow | Freeze the generated helpers: run `php artisan wayfinder:generate` once in the PHP app (add `--with-form` when the Vite plugin has `formVariants: true`), commit `resources/js/{routes,actions,wayfinder}` (they're in `.gitignore`), and remove the `wayfinder()` Vite plugin, which runs PHP on every build. Verified on the React starter kit: 56 files that import only each other, and all 38 page imports resolve. Keep URLs identical in the Rust routes, and edit the frozen files when routes change |
-| `onelogin/php-saml` | red | No verified mapping. `samael` (njaremko, 0.0.x) is the most-downloaded Rust SAML crate; its signature check needs the C library libxmlsec1 and wasn't tested (the spike machine lacks its headers). Never port SAML without testing signed, unsigned and tampered responses. Practical route: put a SAML-to-OIDC bridge (Keycloak, Authentik) in front and use the OIDC recipe, or keep SAML login in PHP |
+| `onelogin/php-saml` | yellow | `samael` 0.0.22 (njaremko, the repo author) with the `xmlsec` feature: login (ACS) verified against php-saml 4 on 15 signed/forged responses, see the recipe below. Needs libxmlsec1 at build (`libxmlsec1-dev`, clang for bindgen) and at runtime. Single logout and SP metadata are hand-wired and untested. No-C alternative: a SAML-to-OIDC bridge (Keycloak, Authentik) plus the OIDC recipe |
 | `livewire/livewire`, `livewire/volt`, `filament/*` | red | PHP-only UI stacks; see `livewire-filament.md` (keep in PHP, or rewrite in Inertia or Jinja) |
 | `laravel/nova` | red | Not supported (commercial, closed source): keep it in PHP under your own licence |
 | Any `require-dev` package | green | Dev-only, not shipped |
@@ -775,6 +775,78 @@ impl ammonia::UrlRelativeEvaluate<'static> for MakeAbsolute {
 ```
 
 BookStack runs its own DOM filters (`j`, `h`, `f` in `APP_CONTENT_FILTERING`) before the allow-list. ammonia alone already removes what `j` and `h` target (scripts, `on*` attributes, `javascript:`/`data:` URLs, `meta`, `base`). `f` (forms) is app logic: port it, or leave `form`/`select`/`textarea`/`button` out of the allow-list as above. Other apps' purifier configs differ; port each one from its `HTML.Allowed`/`HTMLDefinition` code and run the app's own XSS tests against the port.
+
+## `onelogin/php-saml` recipe (login verified on php-saml 4 / samael 0.0.22)
+
+BookStack's `Saml2Service`: login redirect, ACS (`processResponse`), single logout, SP metadata. `samael` covers the security-critical part, checking the IdP's response, through libxmlsec1. Build needs `libxmlsec1-dev`, `pkg-config` and clang (bindgen); the runtime image needs `libxmlsec1` and `libxmlsec1-openssl`.
+
+```toml
+samael = { version = "0.0.22", features = ["xmlsec"] }
+chrono = "0.4"
+```
+
+```rust
+use samael::crypto::AllowedSignatureAlgorithm;
+use samael::metadata::EntityDescriptor;
+use samael::service_provider::{ServiceProvider, ServiceProviderBuilder};
+
+/// Build once at startup from the IdP's metadata XML (BookStack's SAML2_IDP_* settings).
+pub fn service_provider(idp_metadata: &str, entity_id: &str, acs_url: &str) -> Result<ServiceProvider, String> {
+    let idp: EntityDescriptor = idp_metadata.parse().map_err(|e| format!("IdP metadata: {e}"))?;
+    let sp = ServiceProviderBuilder::default()
+        .entity_id(entity_id.to_string())
+        .acs_url(acs_url.to_string())
+        .idp_metadata(idp)
+        .allowed_signature_algorithms(vec![
+            AllowedSignatureAlgorithm::RsaSha256,
+            AllowedSignatureAlgorithm::RsaSha512,
+        ])
+        .max_issue_delay(chrono::Duration::minutes(5))
+        .build()
+        .map_err(|e| e.to_string())?;
+    // samael checks no signature at all when the metadata has no signing cert: refuse to start.
+    if sp.idp_signing_certs().map_err(|e| e.to_string())?.is_none() {
+        return Err("IdP metadata has no signing certificate".into());
+    }
+    Ok(sp)
+}
+
+/// ACS handler body: `saml_response` is the posted SAMLResponse, `request_id` the AuthnRequest ID
+/// kept in the session (BookStack's saml2_request_id). Returns (NameID, attributes).
+pub fn accept(sp: &ServiceProvider, saml_response: &str, request_id: &str)
+    -> Result<(String, Vec<(String, Vec<String>)>), String> {
+    let a = sp.parse_base64_response(saml_response, Some(&[request_id])).map_err(|e| e.to_string())?;
+    let name_id = a.subject.as_ref().and_then(|s| s.name_id.as_ref()).map(|n| n.value.clone())
+        .filter(|v| !v.is_empty()).ok_or("no NameID")?;
+    let attrs = a.attribute_statements.iter().flatten().flat_map(|s| &s.attributes)
+        .map(|at| (at.name.clone().unwrap_or_default(),
+                   at.values.iter().filter_map(|v| v.value.clone()).collect()))
+        .collect();
+    Ok((name_id, attrs))
+}
+```
+
+Then port `processLoginCallback` (user lookup or registration by NameID/email, `getUserGroups` group sync) as ordinary app code over the returned attributes.
+
+**Verification (Dec 6, 2026).** BookStack's own php-saml 4 signed 15 responses with `Utils::addSign` and judged them in strict mode; samael judged the same files:
+
+| Case | php-saml | samael |
+|---|---|---|
+| Response signed, assertion signed, both signed | accept | accept, same NameID |
+| Unsigned; tampered after signing (response or assertion); signed with another key (response or assertion) | reject | reject |
+| Expired; wrong audience | reject | reject |
+| 4 signature-wrapping attacks (unsigned attacker assertion before/after/around the signed one, or the signed one hidden in `Extensions`) | reject ("must contain 1 assertion") | **accepts the genuine signed assertion** and ignores the attacker's; never returned the attacker's identity |
+| NameID with an XML comment inside a signed value | accept, full text | reject |
+
+samael accepted no forged identity in any case; where it differs it is either stricter, or returns only what the IdP actually signed. The recipe's own test (accept the signed response, reject unsigned, tampered, wrong key, expired, wrong audience, wrong request ID, and metadata without a signing cert) passes.
+
+Notes:
+- **No cert, no check.** Without a signing `KeyDescriptor` in the IdP metadata, samael parses responses without verifying anything. The recipe refuses to start instead.
+- **Issue time.** samael rejects responses issued more than `max_issue_delay` ago (default 90 s); php-saml doesn't check this. The recipe uses 5 minutes; widen it if the IdP's clock drifts.
+- **IdP-initiated login** (no request ID) is off by default, as in BookStack. Turn on `allow_idp_initiated` only if the PHP app accepted it.
+- **Single logout (untested).** samael has `LogoutRequest`/`LogoutResponse` types and `UrlVerifier::verify_percent_encoded_response_uri_string`, which checks the redirect signature over the raw query string; BookStack needs that for ADFS's lowercase percent-encoding. Build the logout redirect and the SLS check from those, and test signed and tampered logout responses before shipping.
+- **SP metadata:** `sp.metadata()` returns an `EntityDescriptor`; serialize it for the `/saml2/metadata` route and compare with the PHP output.
+- **Encrypted assertions** need the SP key in `.key(...)` (BookStack's `SAML2_SP_x509_KEY`); not tested.
 
 ## `ssddanbrown/htmldiff` (no crate; port it by hand)
 

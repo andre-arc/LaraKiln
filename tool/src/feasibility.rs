@@ -243,7 +243,7 @@ fn package(p: &Value) -> (&'static str, String) {
         "tightenco/ziggy" => ("yellow", "freeze `php artisan ziggy:generate` output into the frontend and keep URLs identical (packages.md)"),
         "laravel/chisel" => ("green", "starter-kit install-time feature stripper; nothing runs at request time"),
         "laravel/wayfinder" => ("yellow", "freeze the generated TypeScript helpers (`wayfinder:generate` once, commit them, drop the Vite plugin) and keep URLs identical (packages.md)"),
-        "onelogin/php-saml" => ("red", "no verified Rust SAML stack (samael needs libxmlsec1, untested): a SAML-to-OIDC bridge plus the OIDC recipe, or keep SAML in PHP"),
+        "onelogin/php-saml" => ("yellow", "samael with the xmlsec feature (needs libxmlsec1); login verified against php-saml, single logout untested, see packages.md"),
         "livewire/livewire" | "livewire/volt" => ("red", "PHP-only UI stack; rewrite the UI in Inertia or Jinja"),
         "laravel/nova" => ("red", "Nova is not supported (commercial, closed source); keep the Nova panel in PHP under your own licence"),
         n if n.starts_with("filament/") => ("red", "PHP-only UI stack; rewrite the UI in Inertia or Jinja"),
@@ -337,7 +337,7 @@ mod tests {
         assert_eq!(package(&json!({"name": "league/oauth2-client", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "league/html-to-markdown", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "ezyang/htmlpurifier", "dev": false})).0, "yellow");
-        assert_eq!(package(&json!({"name": "onelogin/php-saml", "dev": false})).0, "red");
+        assert_eq!(package(&json!({"name": "onelogin/php-saml", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "phpseclib/phpseclib", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "pragmarx/google2fa", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "bacon/bacon-qr-code", "dev": false})).0, "yellow");

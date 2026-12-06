@@ -229,10 +229,21 @@ fn package(p: &Value) -> (&'static str, String) {
         "intervention/image" => ("yellow", "image + jpeg-encoder + webp crates: resize, crop, EXIF orientation and encoding verified (packages.md recipe, BookStack); drawing and text are not mapped"),
         "league/commonmark" => ("yellow", "comrak crate: CommonMark core + table, task list and strikethrough extensions give byte-identical HTML (packages.md recipe, BookStack); port custom renderers and any other league extension by hand"),
         "dompdf/dompdf" | "barryvdh/laravel-dompdf" => ("yellow", "no pure-Rust renderer matches it: headless Chrome via the chromiumoxide crate (packages.md recipe; same text and layout as dompdf on BookStack's export HTML). The server needs Chrome or Chromium; keep the recipe's file, network and script lockdown"),
+        "ssddanbrown/htmldiff" => ("yellow", "no usable crate (htmldiff 0.1 matched 0 of 12): port the MIT library by hand and test it against the PHP outputs in packages.md"),
+        "pragmarx/google2fa" | "pragmarx/google2fa-laravel" => ("yellow", "totp-rs: same codes and window for existing secrets, including 80-bit ones via build_noncompliant (packages.md recipe, BookStack)"),
+        "bacon/bacon-qr-code" => ("yellow", "qrcode crate (SVG): same content, verified by decoding (packages.md recipe, BookStack)"),
+        "ezyang/htmlpurifier" | "xemlock/htmlpurifier-html5" | "mews/purifier" | "stevebauman/purify" => ("yellow", "ammonia with the app's allow-list ported by hand (packages.md has BookStack's); XSS boundary: run the app's own filtering tests against the port"),
+        "league/html-to-markdown" => ("yellow", "htmd with handlers for the app's custom converters (packages.md); output can differ from league's on edge cases, existing stored Markdown is unaffected"),
+        "league/oauth2-client" => ("yellow", "a social::Driver: social login does the redirect, state, PKCE and token exchange (packages.md: BookStack's OIDC driver)"),
+        "phpseclib/phpseclib" => ("yellow", "JWT/RSA signature checks: jsonwebtoken (packages.md); for OIDC ID tokens the check can be skipped (OIDC Core 3.1.3.7). SSH/SFTP/other uses have no mapping"),
+        n if n.starts_with("socialiteproviders/") => ("yellow", "built-in social login: `microsoft` for Azure, otherwise a social::Driver (packages.md: GitLab, Discord, Okta, Twitch); trust only verified provider emails"),
+        "league/glide" | "league/glide-symfony" | "league/glide-laravel" => ("yellow", "image-crate handler: w, h, fit=crop/contain and EXIF orientation match Glide (packages.md recipe, verified in the Ping CRM port); keep its size cap and path check"),
+        "knplabs/knp-snappy" | "barryvdh/laravel-snappy" => ("yellow", "wkhtmltopdf is archived: use the headless Chrome recipe for dompdf in packages.md (covers print media, page size and the outline bookmarks)"),
         "laravel/sanctum" => ("yellow", "no built-in API tokens; use the Sanctum-compatible guard"),
-        "tightenco/ziggy" => ("yellow", "frontend route() helper: route names become handler paths"),
+        "tightenco/ziggy" => ("yellow", "freeze `php artisan ziggy:generate` output into the frontend and keep URLs identical (packages.md)"),
         "laravel/chisel" => ("green", "starter-kit install-time feature stripper; nothing runs at request time"),
-        "laravel/wayfinder" => ("yellow", "generated TypeScript route helpers: regenerate them from the Rust routes, or hard-code the URLs"),
+        "laravel/wayfinder" => ("yellow", "freeze the generated TypeScript helpers (`wayfinder:generate` once, commit them, drop the Vite plugin) and keep URLs identical (packages.md)"),
+        "onelogin/php-saml" => ("red", "no verified Rust SAML stack (samael needs libxmlsec1, untested): a SAML-to-OIDC bridge plus the OIDC recipe, or keep SAML in PHP"),
         "livewire/livewire" | "livewire/volt" => ("red", "PHP-only UI stack; rewrite the UI in Inertia or Jinja"),
         "laravel/nova" => ("red", "Nova is not supported (commercial, closed source); keep the Nova panel in PHP under your own licence"),
         n if n.starts_with("filament/") => ("red", "PHP-only UI stack; rewrite the UI in Inertia or Jinja"),
@@ -320,6 +331,17 @@ mod tests {
         assert_eq!(package(&json!({"name": "intervention/image", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "league/commonmark", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "dompdf/dompdf", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "knplabs/knp-snappy", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "league/glide-symfony", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "socialiteproviders/okta", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "league/oauth2-client", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "league/html-to-markdown", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "ezyang/htmlpurifier", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "onelogin/php-saml", "dev": false})).0, "red");
+        assert_eq!(package(&json!({"name": "phpseclib/phpseclib", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "pragmarx/google2fa", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "bacon/bacon-qr-code", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "ssddanbrown/htmldiff", "dev": false})).0, "yellow");
     }
 
     #[test]

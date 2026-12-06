@@ -21,11 +21,22 @@
 | Other `spatie/laravel-*` with an official crate (list below) | yellow | Official crate `spatie-laravel-*` exists; LaraKiln hasn't verified it. Read its README's PHP section first (medialibrary, for one, shares PHP v11's media table via `use_php_media_model`) |
 | `intervention/image` | yellow | No drop-in crate: write the resize function with `image` (image-rs), `jpeg-encoder` and `webp`; recipe below. Resize, crop, EXIF orientation and encoding verified against BookStack's `ImageResizer`; drawing, text and watermarks aren't mapped |
 | `league/commonmark` | yellow | `comrak` (kivikakk, gjtorikian): byte-identical HTML for the CommonMark core plus the table, task list and strikethrough extensions; recipe below. Custom renderers become `create_formatter!` overrides; other league extensions (autolink, footnotes, heading permalinks, front matter, smart punctuation, ...) aren't verified |
+| `ssddanbrown/htmldiff` | yellow | No usable crate: port the library (MIT, ~1,100 lines of PHP, itself a port of htmldiff.net) by hand and test it against the PHP output below. `htmldiff` 0.1 (2018) matched 0 of 12 cases |
+| `pragmarx/google2fa`, `pragmarx/google2fa-laravel` | yellow | `totp-rs` (constantoine); recipe below. Same codes and the same ±1-step window as google2fa 9 for existing secrets, including older 80-bit ones (use `build_noncompliant()`: `build()` refuses them and would lock those users out) |
+| `bacon/bacon-qr-code` | yellow | `qrcode` (kennytm), SVG renderer; recipe below. Matrices differ from bacon's (bacon adds a charset header) but encode the same text: verified by decoding with `rqrr` |
+| `ezyang/htmlpurifier`, `xemlock/htmlpurifier-html5`, `mews/purifier`, `stevebauman/purify` | yellow | `ammonia` (notriddle, rust-ammonia org); recipe below. Security boundary: tested on 110 XSS vectors (BookStack's own plus extras), with no dangerous output from ammonia or HTMLPurifier. Content: 942 of 1,025 inputs produce the same DOM; differences listed in the recipe. Port each app's purifier config by hand: it decides what content survives |
+| `league/html-to-markdown` | yellow | `htmd` (letmutex, Apache-2.0); recipe below. Passes BookStack's 7 conversion tests with its custom converters rebuilt as handlers. On 1,137 inputs: 572 byte-identical, 848 render to the same HTML; where they differ, htmd's Markdown round-trips to the input 175 times and league's 8. Avoid `html2md` (GPL-3.0) |
+| `league/oauth2-client` | yellow | A custom `social::Driver`: social login does the authorize redirect, state, PKCE S256 and token exchange, which is what apps use league's client for. For BookStack's OIDC provider see the recipe below |
+| `phpseclib/phpseclib` | yellow | For JWT/RSA signature checks only: `jsonwebtoken` (Keats), with the `rust_crypto` and `use_pem` features. It agreed with phpseclib 3.0 on 24 of 24 RS256 cases (keys from JWK `n`/`e` and from PEM). SSH, SFTP and other phpseclib uses: no mapping (red) |
+| `socialiteproviders/*` | yellow | Built-in `microsoft` (for `microsoft-azure`/`azure`, with `MICROSOFT_TENANT`), or a custom `social::Driver` (docs examples for GitLab and Discord; Okta and Twitch below, compiled on 0.2.0). Other providers: same two patterns. Not run against the real providers |
+| `league/glide`, `league/glide-symfony`, `league/glide-laravel` | yellow | A handler with the `image` crate; recipe below (verified in the Ping CRM port: crop, contain, EXIF orientation and sizes match Glide 2.3). Covers `w`, `h` and `fit=crop`/`contain`; other Glide parameters (`fm`, `q`, `dpr`, filters, watermarks, signed URLs) aren't ported |
+| `knplabs/knp-snappy`, `barryvdh/laravel-snappy` | yellow | Same headless Chrome recipe as dompdf below. wkhtmltopdf itself is archived (2022); Chrome covers snappy's options: print media (default), page size, and `outline` via `generate_document_outline` (verified: nested heading bookmarks) |
 | `dompdf/dompdf`, `barryvdh/laravel-dompdf` | yellow | Headless Chrome driven by `chromiumoxide`; recipe below. Same text and layout as dompdf on BookStack's export HTML. The server needs Chrome or Chromium installed. `printpdf`'s HTML mode isn't ready (no `data:` images, no checkboxes) |
 | `laravel/sanctum` | yellow | No built-in API tokens; Sanctum-compatible guard in `auth-sessions.md` keeps existing tokens |
-| `tightenco/ziggy` | yellow | Frontend `route()` names become handler paths |
+| `tightenco/ziggy` | yellow | Same freeze as Wayfinder: `php artisan ziggy:generate` writes the route list that `ziggy-js` reads; commit it and drop `@routes` from the Blade root view. Not run: no corpus app uses Ziggy |
 | `laravel/chisel` | green | Install-time tool that strips starter-kit features; not used at runtime |
-| `laravel/wayfinder` | yellow | Generated TypeScript route helpers (`@laravel/vite-plugin-wayfinder`); regenerate from the Rust routes or hard-code the URLs |
+| `laravel/wayfinder` | yellow | Freeze the generated helpers: run `php artisan wayfinder:generate` once in the PHP app (add `--with-form` when the Vite plugin has `formVariants: true`), commit `resources/js/{routes,actions,wayfinder}` (they're in `.gitignore`), and remove the `wayfinder()` Vite plugin, which runs PHP on every build. Verified on the React starter kit: 56 files that import only each other, and all 38 page imports resolve. Keep URLs identical in the Rust routes, and edit the frozen files when routes change |
+| `onelogin/php-saml` | red | No verified mapping. `samael` (njaremko, 0.0.x) is the most-downloaded Rust SAML crate; its signature check needs the C library libxmlsec1 and wasn't tested (the spike machine lacks its headers). Never port SAML without testing signed, unsigned and tampered responses. Practical route: put a SAML-to-OIDC bridge (Keycloak, Authentik) in front and use the OIDC recipe, or keep SAML login in PHP |
 | `livewire/livewire`, `livewire/volt`, `filament/*` | red | PHP-only UI stacks; see `livewire-filament.md` (keep in PHP, or rewrite in Inertia or Jinja) |
 | `laravel/nova` | red | Not supported (commercial, closed source): keep it in PHP under your own licence |
 | Any `require-dev` package | green | Dev-only, not shipped |
@@ -201,6 +212,7 @@ pub async fn html_to_pdf(browser: &Browser, html: &str) -> Result<Vec<u8>, BoxEr
     page.set_content(html).await?;
     let pdf = page.pdf(PrintToPdfParams {
         print_background: Some(true),
+        generate_document_outline: Some(true), // knp-snappy's outline option: PDF bookmarks from headings
         paper_width: Some(8.27), // A4 in inches (Letter: 8.5 x 11)
         paper_height: Some(11.69),
         margin_top: Some(0.47), // dompdf's default 1.2 cm page margin
@@ -223,4 +235,566 @@ Keep every line of the lockdown, each was tested:
 - BookStack also allows an external command (`EXPORT_PDF_COMMAND`) and wkhtmltopdf: port the command option with `tokio::process::Command` and a timeout, keeping the same placeholders.
 - Page breaks and fonts can differ from dompdf (Chrome supports far more CSS); compare a long export from both apps before cutover.
 
-Unmapped packages seen in the corpus (candidates for future rows, each needs a verified crate and a spike): `league/glide-symfony`, `knplabs/knp-snappy`, `league/html-to-markdown`, `ezyang/htmlpurifier`, `bacon/bacon-qr-code`, `pragmarx/google2fa`, `onelogin/php-saml`, `league/oauth2-client`, `phpseclib/phpseclib`, `socialiteproviders/*`.
+## `league/glide` recipe (verified on 2.3, inside a Laravel Rust app)
+
+Ported Ping CRM's `ImagesController` (`/img/{path}?w=40&h=40&fit=crop`) into its Laravel Rust port, with a `#[laravel::test]` that uploads a JPEG with EXIF orientation 6 and checks the crop, `contain`, the cache file, the headers and the 404s. PHP Glide 2.3 and this handler gave the same sizes for all 9 cases compared (crop, contain and width-only on JPEG, PNG and an EXIF-rotated photo; Glide's `contain` enlarges small images, and so does `resize`), Dec 6, 2026. Dependencies as in the `intervention/image` recipe. Route: `route.get("/img/{*path}", images::show);` (PHP's `->where('path', '.*')`).
+
+```rust
+// Port of App\Http\Controllers\ImagesController (league/glide): resized images from the default disk.
+use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, imageops::FilterType};
+use laravel::prelude::*;
+use laravel::storage::{self, NotFound};
+use laravel::task;
+use std::io::Cursor;
+
+/// Glide's query parameters that Ping CRM uses (`?w=40&h=40&fit=crop`).
+#[laravel::query]
+pub struct GlideParams {
+    pub w: Option<u32>,
+    pub h: Option<u32>,
+    pub fit: Option<String>,
+}
+
+/// PHP set no `max_image_size`, so `?w=20000&h=20000` made the server render a huge image. Cap it.
+const MAX_SIDE: u32 = 2000;
+
+/// larakiln: route:GET:/img/{path} (ImagesController@show)
+pub async fn show(Params(path): Params<String>, Query(params): Query<GlideParams>) -> laravel::Result<Response> {
+    // Flysystem rejected `..` in PHP; the wildcard is raw user input here.
+    if path.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
+        return Err(laravel::abort(404));
+    }
+    let (w, h) = (params.w.map(|w| w.clamp(1, MAX_SIDE)), params.h.map(|h| h.clamp(1, MAX_SIDE)));
+    let crop = params.fit.as_deref().is_some_and(|fit| fit.starts_with("crop"));
+    let ext = path.rsplit_once('.').map_or("jpg", |(_, ext)| ext);
+    // Glide's cache_path_prefix; the extension lets storage::response set Content-Type.
+    let cached = format!(
+        ".glide-cache/{path}/{}x{}-{}.{ext}",
+        w.map_or("auto".into(), |w| w.to_string()),
+        h.map_or("auto".into(), |h| h.to_string()),
+        if crop { "crop" } else { "contain" }
+    );
+    if !storage::exists(&cached).await? {
+        let source = match storage::get(&path).await {
+            Err(error) if error.is::<NotFound>() => return Err(laravel::abort(404)),
+            source => source?,
+        };
+        let thumb = task::spawn_blocking(move || resize(&source, w, h, crop))
+            .await?
+            .map_err(|_| laravel::abort(404))?; // Glide answers an undecodable source with an error page too
+        storage::put(&cached, thumb).await?;
+    }
+    // Glide: public, cached for a year. File responses already send Last-Modified and answer 304s.
+    // ponytail: no Expires header; Cache-Control's max-age takes precedence over it in every current browser.
+    Ok(storage::response(&cached)?.with_header("cache-control", "max-age=31536000, public").into_response())
+}
+
+/// Glide's defaults: EXIF auto-orientation, `crop` = centered cover, else `contain`, quality 90, same format.
+fn resize(data: &[u8], w: Option<u32>, h: Option<u32>, crop: bool) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
+    let reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
+    let format = reader.format().ok_or_else(|| std::io::Error::other("unknown image format"))?;
+    let mut decoder = reader.into_decoder()?;
+    let orientation = decoder.orientation()?;
+    let mut img = DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(orientation);
+    let img = match (w, h) {
+        (None, None) => img,
+        _ if crop => img.resize_to_fill(w.or(h).unwrap(), h.or(w).unwrap(), FilterType::Triangle),
+        _ => img.resize(w.unwrap_or(u32::MAX), h.unwrap_or(u32::MAX), FilterType::Triangle),
+    };
+    let mut out = Vec::new();
+    match format {
+        ImageFormat::Jpeg => {
+            let rgb = img.to_rgb8();
+            let mut enc = jpeg_encoder::Encoder::new(&mut out, 90);
+            enc.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_2_0);
+            enc.encode(&rgb, rgb.width() as u16, rgb.height() as u16, jpeg_encoder::ColorType::Rgb).map_err(std::io::Error::other)?;
+        }
+        ImageFormat::WebP => {
+            let rgba = img.to_rgba8();
+            out = webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height()).encode(90.0).to_vec();
+        }
+        ImageFormat::Png => img.write_with_encoder(PngEncoder::new_with_quality(&mut out, CompressionType::Best, PngFilter::Adaptive))?,
+        other => img.write_to(&mut Cursor::new(&mut out), other)?,
+    }
+    Ok(out)
+}
+```
+
+- **Keep the size cap.** Ping CRM sets no `max_image_size`, so the PHP app renders any `?w=20000&h=20000` anyone requests. Glide's `max_image_size` option maps to `MAX_SIDE`.
+- **Keep the path check.** Flysystem rejects `..` in PHP; the wildcard parameter is raw input here (tested: `/img/users/../.env` is a 404).
+- Glide signs URLs when the app sets a `sign_key` (`league/glide`'s `SignatureFactory`); Ping CRM doesn't. Port the signature check if the PHP app uses one, or anyone can request any size.
+- Glide's cache files have no extension (an MD5 of the parameters); this cache uses `{w}x{h}-{fit}.{ext}` so `storage::response` sets `Content-Type`. Old PHP cache files are simply not reused: delete `.glide-cache` at cutover.
+
+## `socialiteproviders/*` (docs + compile check)
+
+Laravel Rust's social login (`social-login.md`) has Google, GitHub and Microsoft built in, and any OAuth 2.0 provider through `social::Driver` (state, PKCE and token exchange included). BookStack's five providers:
+
+| Package | Rust side |
+| --- | --- |
+| `microsoft-azure` (`azure`) | Built-in `microsoft`. `AZURE_TENANT` → `MICROSOFT_TENANT`; add the `xms_edov` claim or Microsoft work emails count as unverified |
+| `gitlab` | The docs' `GitLab` driver (`instance_uri` → `GITLAB_URL`) |
+| `discord` | The docs' `Discord` driver |
+| `okta` | `Okta` driver below: OpenID Connect userinfo on `{base_url}/oauth2/{auth_server_id/}v1` |
+| `twitch` | `Twitch` driver below: Helix needs a `Client-ID` header |
+
+Register each with `app.social().extend("okta", |config| Okta { .. })` in `src/app.rs`; Laravel then reads `OKTA_CLIENT_ID` / `OKTA_CLIENT_SECRET` (PHP's BookStack used `OKTA_APP_ID` / `OKTA_APP_SECRET`: rename them). Callback URLs change from PHP's own (`/login/service/{driver}/callback` in BookStack) to whatever routes the port registers: update them in each provider's console at cutover, or keep the PHP paths in the Rust routes.
+
+```rust
+// socialiteproviders/okta and socialiteproviders/twitch as Laravel Rust social drivers.
+use laravel::auth::social::{self, Driver, Email, Profile, Tokens};
+use laravel::http::client;
+use serde_json::Value;
+
+/// socialiteproviders/okta: OpenID Connect on the customer's Okta domain (`OKTA_BASE_URL`),
+/// optionally through a custom authorization server (`auth_server_id`).
+pub struct Okta {
+    pub base_url: String,
+    pub auth_server_id: Option<String>,
+}
+
+impl Okta {
+    fn server(&self) -> String {
+        match &self.auth_server_id {
+            Some(id) => format!("{}/oauth2/{id}/v1", self.base_url.trim_end_matches('/')),
+            None => format!("{}/oauth2/v1", self.base_url.trim_end_matches('/')),
+        }
+    }
+}
+
+impl Driver for Okta {
+    fn authorize_url(&self) -> String {
+        format!("{}/authorize", self.server())
+    }
+
+    fn token_url(&self) -> String {
+        format!("{}/token", self.server())
+    }
+
+    fn scopes(&self) -> &[&str] {
+        &["openid", "profile", "email"]
+    }
+
+    async fn user(&self, tokens: &Tokens<'_>) -> Result<Profile, social::Error> {
+        tokens.user_info(format!("{}/userinfo", self.server())).await
+    }
+}
+
+/// socialiteproviders/twitch: Helix's users API needs the app's client ID as a header too.
+pub struct Twitch {
+    pub client_id: String,
+}
+
+impl Driver for Twitch {
+    fn authorize_url(&self) -> String {
+        "https://id.twitch.tv/oauth2/authorize".to_owned()
+    }
+
+    fn token_url(&self) -> String {
+        "https://id.twitch.tv/oauth2/token".to_owned()
+    }
+
+    fn scopes(&self) -> &[&str] {
+        &["user:read:email"]
+    }
+
+    async fn user(&self, tokens: &Tokens<'_>) -> Result<Profile, social::Error> {
+        let body: Value = client::get("https://api.twitch.tv/helix/users")
+            .token(tokens.access_token())
+            .header("client-id", &self.client_id)
+            .ensure_successful()
+            .await
+            .and_then(|response| response.json())
+            .map_err(|error| social::Error::Provider(error.to_string()))?;
+        let user = &body["data"][0];
+        Ok(Profile {
+            id: user["id"].as_str().unwrap_or_default().to_owned(),
+            name: user["display_name"].as_str().map(str::to_owned),
+            nickname: user["display_name"].as_str().map(str::to_owned),
+            // Helix never says whether the address is verified: never link accounts by it.
+            email: user["email"].as_str().map(|address| Email { address: address.to_owned(), verified: false }),
+            avatar: user["profile_image_url"].as_str().map(str::to_owned),
+            raw: user.clone(),
+        })
+    }
+}
+```
+
+- **Only trust `verified` emails the provider vouches for.** Twitch's API doesn't say, so the driver marks emails unverified; account linking by email (`social-login.md`, "Linking existing accounts") then refuses them. An Okta or self-hosted GitLab admin decides what `email_verified` means on their server.
+- Where users' social accounts live is app logic: BookStack keeps them in a `social_accounts` table, not the docs' `users.provider` columns. Port that table and its queries as they are.
+
+## `pragmarx/google2fa` + `bacon/bacon-qr-code` recipe (verified on 9.1 / 3.1)
+
+Ran BookStack's `TotpService` (google2fa 9.1 with SHA1, bacon-qr-code 3.1) against the code below: **80/80 codes** for 10 secrets (two 16-character secrets from older google2fa versions, eight of today's 32-character ones) at 8 timestamps, **100/100 accept/reject results** for codes 3 steps early to 3 steps late, and **identical `otpauth://` URLs** (with `&`, `+` and spaces in the app name and email). The QR codes decode back to the exact URL (Dec 6, 2026: `totp-rs` 6.0.0, `qrcode` 0.15.0).
+
+```toml
+totp-rs = { version = "6", features = ["gen_secret"] }
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+```
+
+```rust
+// BookStack's TotpService (pragmarx/google2fa + bacon/bacon-qr-code) on totp-rs and qrcode.
+use qrcode::{EcLevel, QrCode, render::svg};
+use totp_rs::{Algorithm, Builder, Secret, Totp};
+
+/// google2fa's defaults with BookStack's SHA1: 6 digits, 30-second steps, one step of skew either way.
+fn totp(secret: &str) -> Option<Totp> {
+    let secret = Secret::try_from_base32(secret).ok()?;
+    let builder = Builder::new().with_algorithm(Algorithm::SHA1).with_digits(6).with_skew(1).with_step_duration(30);
+    // Older google2fa versions generated 80-bit secrets; build() refuses anything under 128 bits.
+    Some(builder.with_secret(secret).build_noncompliant())
+}
+
+/// `generateSecretKey()`: 160 random bits as 32 base32 characters, like google2fa 9.
+pub fn generate_secret() -> String {
+    Secret::generate().to_base32()
+}
+
+/// `verifyKey($secret, $code)`: the current, previous or next 30-second code.
+/// Like PHP, a code can be used again within its window; record the matched step to stop replays.
+pub fn verify_code(code: &str, secret: &str) -> bool {
+    totp(secret).is_some_and(|totp| totp.check_current(code).is_some())
+}
+
+/// `getQRCodeUrl($appName, $email, $secret)`, byte for byte.
+pub fn generate_url(app_name: &str, email: &str, secret: &str) -> String {
+    format!(
+        "otpauth://totp/{app}:{}?secret={secret}&issuer={app}&algorithm=SHA1&digits=6&period=30",
+        rawurlencode(email),
+        app = rawurlencode(app_name)
+    )
+}
+
+/// PHP's rawurlencode: everything but RFC 3986 unreserved characters becomes %XX.
+fn rawurlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// `generateQrCodeSvg($url)`: BookStack's 192 px, #206ea7 on white, error correction L.
+pub fn generate_qr_code_svg(url: &str) -> String {
+    let code = QrCode::with_error_correction_level(url, EcLevel::L).expect("an otpauth URL fits in a QR code");
+    code.render::<svg::Color>()
+        .min_dimensions(192, 192)
+        .dark_color(svg::Color("#206ea7"))
+        .light_color(svg::Color("#ffffff"))
+        .build()
+}
+```
+
+- **Existing secrets keep working** because the algorithm, digits, period and window match; users don't re-enrol. The base32 secrets in the database are read as they are.
+- **Replay:** google2fa's `verifyKey` (what BookStack calls) accepts the same code again within its 90 seconds, and so does `check_current`. To match `verifyKeyNewer`, store the step `check_current` returns and reject steps at or below it.
+- `totp-rs` 6 replaced 5.x's `TOTP::new(..)` with `Builder`; examples written for 5.x don't compile.
+- The QR's SVG markup differs from bacon's; nothing should parse it, only display it.
+
+## `league/oauth2-client` + `phpseclib/phpseclib`: BookStack's OIDC login (compile + claim test)
+
+BookStack uses league's client for the authorization-code flow with PKCE S256, and phpseclib only to check the ID token's RS256 signature against the provider's JWKS. A `social::Driver` covers the flow. Laravel Rust's `Tokens::id_token()` decodes the token and matches `aud`, but skips the signature check. OpenID Connect Core 3.1.3.7 allows that because the token comes straight from the token endpoint over TLS, so phpseclib isn't needed. The driver below re-applies BookStack's other `OidcIdToken` checks: `iss`, a single `aud`, `azp`, `exp` and `iat` with 120 seconds of skew, and a `sub`. It also merges userinfo claims only when their `sub` matches. Its claim checks pass a unit test against those rules.
+
+```rust
+// league/oauth2-client + phpseclib (BookStack's OIDC login) as a Laravel Rust social driver.
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use laravel::auth::social::{self, Driver, Email, Profile, Tokens};
+use serde_json::Value;
+
+/// BookStack's `oidc` provider. Endpoints come from config (`OIDC_ISSUER`,
+/// `OIDC_AUTH_ENDPOINT`, `OIDC_TOKEN_ENDPOINT`, optional `OIDC_USERINFO_ENDPOINT`).
+// ponytail: no discovery at runtime; copy the endpoints from {issuer}/.well-known/openid-configuration.
+pub struct Oidc {
+    pub issuer: String,
+    pub client_id: String,
+    pub authorize_url: String,
+    pub token_url: String,
+    pub userinfo_url: Option<String>,
+}
+
+const SKEW: i64 = 120;
+
+impl Oidc {
+    /// OidcIdToken::validate's claim checks. Laravel's `id_token()` already matched `aud`.
+    fn check(&self, claims: &Value) -> Result<(), social::Error> {
+        let fail = |why: &str| Err(social::Error::Provider(format!("OIDC ID token rejected: {why}")));
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        if claims["iss"].as_str() != Some(self.issuer.as_str()) {
+            return fail("issuer mismatch");
+        }
+        if claims["aud"].as_array().is_some_and(|aud| aud.len() != 1) {
+            return fail("more than one audience");
+        }
+        if claims.get("azp").is_some_and(|azp| azp.as_str() != Some(self.client_id.as_str())) {
+            return fail("authorized party is another client");
+        }
+        match claims["exp"].as_i64() {
+            Some(exp) if now < exp + SKEW => {}
+            Some(_) => return fail("expired"),
+            None => return fail("no exp"),
+        }
+        match claims["iat"].as_i64() {
+            Some(iat) if iat <= now + SKEW && iat >= now - 86_400 => {}
+            _ => return fail("iat missing, in the future or older than a day"),
+        }
+        if claims["sub"].as_str().is_none_or(str::is_empty) {
+            return fail("no sub");
+        }
+        Ok(())
+    }
+}
+
+impl Driver for Oidc {
+    fn authorize_url(&self) -> String {
+        self.authorize_url.clone()
+    }
+
+    fn token_url(&self) -> String {
+        self.token_url.clone()
+    }
+
+    fn scopes(&self) -> &[&str] {
+        &["openid", "profile", "email"]
+    }
+
+    async fn user(&self, tokens: &Tokens<'_>) -> Result<Profile, social::Error> {
+        let mut claims = tokens.id_token()?;
+        self.check(&claims)?;
+        // OidcUserinfoResponse: userinfo claims win, but only for the same subject.
+        if let Some(url) = &self.userinfo_url {
+            let info = tokens.user_info(url.clone()).await?;
+            if info.id != claims["sub"].as_str().unwrap_or_default() {
+                return Err(social::Error::Provider("OIDC userinfo is for another subject".into()));
+            }
+            if let (Some(base), Value::Object(extra)) = (claims.as_object_mut(), info.raw) {
+                base.extend(extra);
+            }
+        }
+        let text = |key: &str| claims[key].as_str().map(str::to_owned);
+        Ok(Profile {
+            id: claims["sub"].as_str().unwrap_or_default().to_owned(),
+            name: text("name"),
+            nickname: text("preferred_username"),
+            email: text("email").map(|address| Email {
+                address,
+                verified: claims["email_verified"].as_bool().unwrap_or(false),
+            }),
+            avatar: text("picture"),
+            raw: claims, // groups claim for BookStack's group sync lives here
+        })
+    }
+}
+```
+
+Register it with `app.social().extend("oidc", |_config| Oidc { .. })`, reading the `OIDC_*` env values. Laravel reads `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET`, the same names BookStack uses. Differences from PHP to tell the user about:
+
+- **No runtime discovery.** BookStack fetches `{issuer}/.well-known/openid-configuration` and caches it for 15 minutes. The driver takes fixed endpoints, because a driver factory is synchronous and runs once at startup. Copy the endpoints from the discovery document at cutover.
+- **No `id_token_hint` on logout.** `Tokens` doesn't expose the raw ID token, so BookStack's RP-initiated logout can't send it. Send `client_id` and `post_logout_redirect_uri` to the `end_session_endpoint` instead; Keycloak, Okta and Entra ID accept that. If the provider insists on `id_token_hint`, or the user wants the signature checked as PHP did, write the flow as plain routes. Use `laravel::http::client` for the token call, keep state and the PKCE verifier in the session, and verify with `jsonwebtoken`: `DecodingKey::from_rsa_components(n, e)` per JWKS key (filter `kty` RSA, `use` sig, `alg` RS256 as `OidcProviderSettings` does), then `Validation::new(Algorithm::RS256)` with the issuer and audience set. `jsonwebtoken` uses 60 seconds of `exp` leeway by default; set `leeway = 120` to match PHP.
+- Group sync (`OIDC_USER_TO_GROUPS`) reads the groups claim from `Profile::raw`. Port it as app logic.
+
+## `league/html-to-markdown` recipe (verified on 5.2, BookStack's converter set)
+
+`htmd` 0.7 with handlers that copy BookStack's `HtmlToMarkdown` environment: callout paragraphs and draw.io blocks stay HTML, `summary`/`iframe` get a blank line after, checkboxes become `[x]`/`[ ]`, and tags league has no converter for stay HTML with their children converted. That includes tables, because BookStack registers no `TableConverter`. Inputs were BookStack's 7 test cases, 12 typical WYSIWYG pages and the 1,119 CommonMark spec HTML outputs, compared against PHP running BookStack's own class:
+
+- BookStack's 7 tests: 7/7 identical.
+- All inputs: 572/1,137 byte-identical, 848/1,137 render to the same HTML (comrak, GFM).
+- Of the 289 that render differently, htmd's output renders back to the original HTML 175 times, league's 8 times (league leaves `foo ###` headings and `*` in URLs unescaped, among others). Translation mode `Faithful` scored lower; keep the default `Pure`.
+- Among the WYSIWYG pages one differs: `<li><p>` items become a loose list (blank line between items) where league writes a tight one. Same text, but the rendered HTML keeps the `<p>`.
+
+```rust
+// BookStack's HtmlToMarkdown (league/html-to-markdown + custom converters) on htmd: `converter().convert(&html.replace("\r\n", "\n"))`.
+use htmd::element_handler::{Element, HandlerResult, Handlers};
+use htmd::options::{BulletListMarker, HrStyle, Options};
+use htmd::HtmlToMarkdown;
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('"', "&quot;").replace('\'', "&#039;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// BookStack's HtmlToMarkdown: league/html-to-markdown with its custom converters.
+pub fn converter() -> HtmlToMarkdown {
+    HtmlToMarkdown::builder()
+        .options(Options {
+            bullet_list_marker: BulletListMarker::Dash,
+            ul_bullet_spacing: 1,
+            ol_number_spacing: 1,
+            hr_style: HrStyle::Dashes,
+                        ..Default::default()
+        })
+        // CustomParagraphConverter: callouts stay HTML.
+        .add_handler(vec!["p"], |h: &dyn Handlers, el: &Element| -> Option<HandlerResult> {
+            match el.node.attr("class").filter(|c| c.contains("callout")) {
+                Some(class) => {
+                    let inner = h.walk_children_content(el.node, el.context);
+                    Some(format!("\n\n<p class=\"{}\">{}</p>\n\n", esc(&class), inner.trim()).into())
+                }
+                None => h.fallback(el),
+            }
+        })
+        // CustomDivConverter + CustomImageConverter: draw.io blocks stay HTML.
+        .add_handler(vec!["div"], |h: &dyn Handlers, el: &Element| -> Option<HandlerResult> {
+            match el.node.attr("drawio-diagram") {
+                Some(id) => {
+                    let imgs: String = el.node.children().iter().filter(|n| n.tag_name() == Some("img")).map(|n| {
+                        format!("<img src=\"{}\" alt=\"{}\"/>", esc(&n.attr("src").map(|s| s.to_string()).unwrap_or_default()), esc(&n.attr("alt").map(|s| s.to_string()).unwrap_or_default()))
+                    }).collect();
+                    Some(format!("\n\n<div drawio-diagram=\"{}\">{imgs}</div>\n\n", esc(&id)).into())
+                }
+                None => h.fallback(el),
+            }
+        })
+        // SpacedTagFallbackConverter
+        .add_handler(vec!["summary", "iframe"], |_: &dyn Handlers, el: &Element| -> Option<HandlerResult> {
+            Some(format!("{}\n\n", el.node.html()).into())
+        })
+        // CheckboxConverter
+        .add_handler(vec!["input"], |_: &dyn Handlers, el: &Element| -> Option<HandlerResult> {
+            let checkbox = el.node.attr("type").is_some_and(|t| t.eq_ignore_ascii_case("checkbox"));
+            checkbox.then(|| if el.node.attr("checked").is_some() { "[x] " } else { "[ ] " }.into())
+        })
+        // No TableConverter in BookStack's environment: tables stay HTML.
+        .add_handler(vec!["table"], |_: &dyn Handlers, el: &Element| -> Option<HandlerResult> {
+            Some(format!("\n\n{}\n\n", el.node.html()).into())
+        })
+        // Tags with no converter in BookStack's environment stay HTML (league's DefaultConverter),
+        // their children still converted. Block ones get a blank line after.
+        .add_handler(KEEP_INLINE.iter().chain(KEEP_BLOCK).copied().collect(), |h: &dyn Handlers, el: &Element| -> Option<HandlerResult> {
+            let inner = h.walk_children_content(el.node, el.context);
+            let gap = if KEEP_BLOCK.contains(&el.tag) { "\n\n" } else { "" };
+            Some(format!("{}{}{}{gap}", el.node.opening_tag().unwrap_or_default(), inner, el.node.closing_tag().unwrap_or_default()).into())
+        })
+        .add_handler(vec!["hr"], |_: &dyn Handlers, _: &Element| -> Option<HandlerResult> { Some("\n\n---\n\n".into()) })
+        .build()
+}
+
+const KEEP_INLINE: &[&str] = &["span", "sup", "sub", "u", "s", "del", "ins", "mark", "small", "kbd", "abbr", "cite", "q", "font"];
+const KEEP_BLOCK: &[&str] = &["details", "figure", "figcaption", "section", "article", "header", "footer", "nav", "aside", "dl", "dt", "dd", "video", "audio", "center"];
+```
+
+BookStack uses it for Markdown exports and when a page switches from the WYSIWYG to the Markdown editor. Existing pages' stored `markdown` column is untouched; only new conversions can differ, as listed above. Tell the user that, and keep the PHP outputs for their own pages as fixtures if exact output matters.
+
+## `ezyang/htmlpurifier` recipe (verified against BookStack's config, HTMLPurifier 4 + htmlpurifier-html5)
+
+`ammonia` 4 (html5ever parser, allow-list) set up to match BookStack's `ConfiguredHtmlPurifier`. That covers the HTML5 elements plus `object`/`embed`/checkbox `input`, `drawio-diagram`, mention IDs, `target="_blank"`, `td`/`th` `align`, and BookStack's URL schemes. Three URI filters are rebuilt: `file:` allowed only on `a[href]`, iframes limited to `http(s)://` and `//`, and relative URLs made absolute against `APP_URL` with fragments left alone. Compared against PHP running BookStack's own class on 1,025 inputs (BookStack's filtering-test vectors, 25 extra XSS vectors, its allow-list cases, the WYSIWYG pages and the CommonMark spec HTML):
+
+- **XSS:** 110 attack vectors, 0 dangerous outputs. A parser-based check looked for script-capable elements, `on*`/`srcdoc`/`formaction` attributes, `javascript:`/`vbscript:`/`data:` URLs and CSS `url()`/`expression()`; it flagged one false positive, shared by both sides. HTMLPurifier also had 0. ammonia's output is idempotent (1,025/1,025: cleaning it again changes nothing).
+- **BookStack's tests:** 7/7 "must not filter" cases identical. 14/17 allow-list expectations identical. The other 3: an `<img>` whose only `src` was a blocked `file:` URL stays as an empty `<img alt="…">` (HTMLPurifier removes the element), and a URL in `srcset` gains a trailing slash.
+- **Same DOM as HTMLPurifier:** 942/1,025. The rest are cosmetic or parser recovery: `color:red` not rewritten to `#FF0000`, no `alt` added from the file name, `<tbody>` inserted, URL escaping, `align="center"` kept as an attribute (HTMLPurifier rewrites it to `text-align`; browsers render both alike), malformed spec inputs recovered differently.
+- **Real content difference:** unescaped tags named like SVG/MathML elements outside `<svg>`/`<math>` (`list<int>`, `<in>`) are dropped with their text. ammonia does this on purpose against mutation XSS. WYSIWYG HTML escapes `<`, so only raw HTML from Markdown pages hits it.
+- **CSS:** ammonia filters property names but not values. The recipe drops any declaration containing `url(`, `expression`, a backslash or `javascript:`; HTMLPurifier validates every value instead.
+
+```rust
+// ezyang/htmlpurifier + xemlock/htmlpurifier-html5 (BookStack's ConfiguredHtmlPurifier) on ammonia.
+// Build once at startup (e.g. in a OnceLock), then `purifier(&app_url).clean(&html).to_string()`.
+use std::borrow::Cow;
+use std::collections::HashSet;
+
+use ammonia::{Builder, UrlRelative};
+use url::Url;
+
+/// BookStack's ConfiguredHtmlPurifier (HTMLPurifier + xemlock/htmlpurifier-html5) as ammonia.
+pub fn purifier(app_url: &str) -> Builder<'static> {
+    let base = Url::parse(app_url).expect("APP_URL");
+    let mut b = Builder::default();
+    b.add_tags(["iframe", "object", "embed", "input", "video", "audio", "source", "picture", "track", "section", "main"])
+        .add_generic_attributes(["id", "class", "style", "dir", "contenteditable"])
+        .add_tag_attributes("a", ["target", "data-mention-user-id", "name"])
+        .add_tag_attributes("img", ["src", "alt", "width", "height", "srcset", "sizes"])
+        .add_tag_attributes("iframe", ["src", "width", "height", "frameborder", "allowfullscreen", "name"])
+        .add_tag_attributes("object", ["data", "type", "width", "height"])
+        .add_tag_attributes("embed", ["src", "type", "width", "height"])
+        .add_tag_attributes("input", ["checked", "disabled", "name", "readonly", "type", "value"])
+        .add_tag_attributes("td", ["align", "colspan", "rowspan", "width", "height"])
+        .add_tag_attributes("th", ["align", "colspan", "rowspan", "width", "height"])
+        .add_tag_attributes("col", ["span", "width"])
+        .add_tag_attributes("colgroup", ["span", "width"])
+        .add_tag_attributes("table", ["border", "cellpadding", "cellspacing", "width", "summary"])
+        .add_tag_attributes("div", ["drawio-diagram", "align"])
+        // HTMLPurifier rewrites align="center" to style="text-align:center"; browsers render both alike.
+        .add_tag_attributes("p", ["align"])
+        .add_tag_attributes("h1", ["align"]).add_tag_attributes("h2", ["align"]).add_tag_attributes("h3", ["align"])
+        .add_tag_attributes("h4", ["align"]).add_tag_attributes("h5", ["align"]).add_tag_attributes("h6", ["align"])
+        .add_tag_attributes("ol", ["start", "reversed", "type"])
+        .add_tag_attributes("li", ["value"])
+        .add_tag_attributes("video", ["src", "controls", "width", "height", "poster"])
+        .add_tag_attributes("audio", ["src", "controls"])
+        .add_tag_attributes("source", ["src", "srcset", "type", "media"])
+        .url_schemes(["http", "https", "mailto", "tel", "file", "sftp", "ftp", "nntp", "news"].into())
+        .link_rel(None) // HTML.TargetNoopener/Noreferrer = false
+        // CSS.AllowTricky set: HTMLPurifier's CSS properties plus display/visibility/overflow; no position.
+        .filter_style_properties(HashSet::from([
+            "color", "background", "background-color", "text-align", "text-decoration", "text-indent", "text-transform",
+            "font", "font-family", "font-size", "font-style", "font-variant", "font-weight", "line-height", "letter-spacing",
+            "word-spacing", "white-space", "vertical-align", "float", "clear", "width", "height", "min-width", "max-width",
+            "min-height", "max-height", "margin", "margin-top", "margin-right", "margin-bottom", "margin-left", "padding",
+            "padding-top", "padding-right", "padding-bottom", "padding-left", "border", "border-top", "border-right",
+            "border-bottom", "border-left", "border-color", "border-style", "border-width", "border-collapse", "border-spacing",
+            "border-radius", "list-style", "list-style-type", "list-style-position", "table-layout", "caption-side",
+            "empty-cells", "display", "visibility", "overflow",
+        ]))
+        // URI.MakeAbsolute + UriEnsureScheme: relative and protocol-relative URLs resolve against APP_URL,
+        // fragment-only links stay as they are.
+        .url_relative(UrlRelative::Custom(Box::new(MakeAbsolute(base))))
+        .attribute_filter(move |element, attribute, value| {
+            let v = value.trim().to_ascii_lowercase();
+            let file = v.starts_with("file:") || v.split(',').any(|c| c.trim().starts_with("file:"));
+            match (element, attribute) {
+                // UriLimitFileProtocolToAnchors
+                (_, "src" | "srcset" | "data" | "poster") if file => None,
+                // URI.SafeIframeRegexp
+                ("iframe", "src") if !(v.starts_with("http://") || v.starts_with("https://") || v.starts_with("//")) => None,
+                ("a", "target") => (v == "_blank").then_some(value.into()),
+                ("input", "type") => (v == "checkbox").then_some(value.into()),
+                (_, "contenteditable") => matches!(v.as_str(), "true" | "false").then_some(value.into()),
+                (_, "data-mention-user-id" | "drawio-diagram") => v.parse::<u64>().is_ok().then_some(value.into()),
+                ("td" | "th" | "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6", "align") => matches!(v.as_str(), "left" | "center" | "right").then_some(value.into()),
+                // HTMLPurifier validates CSS values; ammonia only filters property names. Drop
+                // declarations that can load or run anything.
+                (_, "style") => Some(value.split(';').filter(|d| {
+                    let d = d.to_ascii_lowercase();
+                    !(d.contains("url(") || d.contains("expression") || d.contains('\\') || d.contains("javascript:"))
+                }).collect::<Vec<_>>().join(";").into()),
+                _ => Some(value.into()),
+            }
+        });
+    b
+}
+
+struct MakeAbsolute(Url);
+
+impl ammonia::UrlRelativeEvaluate<'static> for MakeAbsolute {
+    fn evaluate<'u>(&self, url: &'u str) -> Option<Cow<'u, str>> {
+        if url.starts_with('#') {
+            return Some(url.into());
+        }
+        self.0.join(url).ok().map(|u| u.to_string().into())
+    }
+}
+```
+
+BookStack runs its own DOM filters (`j`, `h`, `f` in `APP_CONTENT_FILTERING`) before the allow-list. ammonia alone already removes what `j` and `h` target (scripts, `on*` attributes, `javascript:`/`data:` URLs, `meta`, `base`). `f` (forms) is app logic: port it, or leave `form`/`select`/`textarea`/`button` out of the allow-list as above. Other apps' purifier configs differ; port each one from its `HTML.Allowed`/`HTMLDefinition` code and run the app's own XSS tests against the port.
+
+## `ssddanbrown/htmldiff` (no crate; port it by hand)
+
+BookStack's revision diff (`Diff::excecute($old, $new)`, v2.0). The only Rust crates are `htmldiff` 0.1.0 and `html-diff` 0.0.6, both last released in 2018. `htmldiff` matched **0 of 12** cases: it drops the `diffmod`/`diffins`/`diffdel` classes BookStack's CSS colours, misses formatting-only changes, splits inserted phrases into one `<ins>` per word, and emits two opening tags (invalid HTML) when an attribute changes (Dec 6, 2026).
+
+Port `vendor/ssddanbrown/htmldiff/src` (MIT, ~1,100 lines) to Rust and check it against these outputs from the PHP library; BookStack then runs the diff through its HTML filter, so port that step too:
+
+| Old | New | PHP output |
+| --- | --- | --- |
+| `<p>The quick brown fox</p>` | `<p>The quick red fox</p>` | `<p>The quick <del class="diffmod">brown</del><ins class="diffmod">red</ins> fox</p>` |
+| `<p>One</p>` | `<p>One</p><p>Two</p>` | `<p>One</p><p><ins class="diffins">Two</ins></p>` |
+| `<p>One</p><p>Two</p>` | `<p>Two</p>` | `<p><del class="diffdel">One</del></p><p>Two</p>` |
+| `<p>Make it bold</p>` | `<p>Make it <strong>bold</strong></p>` | `<p>Make it <strong><ins class="mod">bold</ins></strong></p>` |
+| `<ul><li>A</li><li>B</li></ul>` | `<ul><li>A</li><li>B</li><li>C</li></ul>` | `<ul><li>A</li><li>B</li><li><ins class="diffins">C</ins></li></ul>` |
+| `<table><tr><td>1</td><td>2</td></tr></table>` | `<table><tr><td>1</td><td>3</td></tr></table>` | `<table><tr><td>1</td><td><del class="diffmod">2</del><ins class="diffmod">3</ins></td></tr></table>` |
+| `<p><img src="/a.png" alt="a"></p>` | `<p><img src="/b.png" alt="a"></p>` | `<p><del class="diffmod"><img src="/a.png" alt="a"></del><ins class="diffmod"><img src="/b.png" alt="a"></ins></p>` |
+| `<p class="callout info">Note</p>` | `<p class="callout warning">Note</p>` | `<p class="callout warning">Note</p>` |
+| `<h2 id="bkmrk-intro">Intro</h2><p>Text here, with punctuation!</p>` | `<h2 id="bkmrk-intro">Introduction</h2><p>Text here; with punctuation?</p>` | `<h2 id="bkmrk-intro"><del class="diffmod">Intro</del><ins class="diffmod">Introduction</ins></h2><p>Text <del class="diffmod">here,</del><ins class="diffmod">here;</ins> with <del class="diffmod">punctuation!</del><ins class="diffmod">punctuation?</ins></p>` |
+| `(empty)` | `<p>New page</p>` | `<p><ins class="diffins">New page</ins></p>` |
+| `<p>Price: 10 EUR</p>` | `<p>Price: 12 EUR</p>` | `<p>Price: <del class="diffmod">10</del><ins class="diffmod">12</ins> EUR</p>` |
+| `<pre><code>let a = 1;\nlet b = 2;</code></pre>` | `<pre><code>let a = 1;\nlet b = 3;</code></pre>` | `<pre><code>let a = 1;\nlet b = <del class="diffmod">2;</del><ins class="diffmod">3;</ins></code></pre>` |
+
+Unmapped packages seen in the corpus: none left outside the red rows above.

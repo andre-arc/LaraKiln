@@ -36,7 +36,7 @@
 | `tightenco/ziggy` | yellow | Same freeze as Wayfinder: `php artisan ziggy:generate` writes the route list that `ziggy-js` reads; commit it and drop `@routes` from the Blade root view. Not run: no corpus app uses Ziggy |
 | `laravel/chisel` | green | Install-time tool that strips starter-kit features; not used at runtime |
 | `laravel/wayfinder` | yellow | Freeze the generated helpers: run `php artisan wayfinder:generate` once in the PHP app (add `--with-form` when the Vite plugin has `formVariants: true`), commit `resources/js/{routes,actions,wayfinder}` (they're in `.gitignore`), and remove the `wayfinder()` Vite plugin, which runs PHP on every build. Verified on the React starter kit: 56 files that import only each other, and all 38 page imports resolve. Keep URLs identical in the Rust routes, and edit the frozen files when routes change |
-| `onelogin/php-saml` | yellow | `samael` 0.0.22 (njaremko, the repo author) with the `xmlsec` feature: login (ACS) verified against php-saml 4 on 15 signed/forged responses, see the recipe below. Needs libxmlsec1 at build (`libxmlsec1-dev`, clang for bindgen) and at runtime. Single logout and SP metadata are hand-wired and untested. No-C alternative: a SAML-to-OIDC bridge (Keycloak, Authentik) plus the OIDC recipe |
+| `onelogin/php-saml` | yellow | `samael` 0.0.22 (njaremko, the repo author) with the `xmlsec` feature: login (ACS) verified against php-saml 4 on 15 signed/forged responses, see the recipe below. Needs libxmlsec1 at build (`libxmlsec1-dev`, clang for bindgen) and at runtime. Single logout verified with a hand-written redirect-binding module (samael's `UrlVerifier` breaks on ADFS and panics on bad input). SP metadata untested. No-C alternative: a SAML-to-OIDC bridge (Keycloak, Authentik) plus the OIDC recipe |
 | `livewire/livewire`, `livewire/volt`, `filament/*` | red | PHP-only UI stacks; see `livewire-filament.md` (keep in PHP, or rewrite in Inertia or Jinja) |
 | `laravel/nova` | red | Not supported (commercial, closed source): keep it in PHP under your own licence |
 | Any `require-dev` package | green | Dev-only, not shipped |
@@ -844,9 +844,154 @@ Notes:
 - **No cert, no check.** Without a signing `KeyDescriptor` in the IdP metadata, samael parses responses without verifying anything. The recipe refuses to start instead.
 - **Issue time.** samael rejects responses issued more than `max_issue_delay` ago (default 90 s); php-saml doesn't check this. The recipe uses 5 minutes; widen it if the IdP's clock drifts.
 - **IdP-initiated login** (no request ID) is off by default, as in BookStack. Turn on `allow_idp_initiated` only if the PHP app accepted it.
-- **Single logout (untested).** samael has `LogoutRequest`/`LogoutResponse` types and `UrlVerifier::verify_percent_encoded_response_uri_string`, which checks the redirect signature over the raw query string; BookStack needs that for ADFS's lowercase percent-encoding. Build the logout redirect and the SLS check from those, and test signed and tampered logout responses before shipping.
+- **Single logout:** see the next section.
 - **SP metadata:** `sp.metadata()` returns an `EntityDescriptor`; serialize it for the `/saml2/metadata` route and compare with the PHP output.
 - **Encrypted assertions** need the SP key in `.key(...)` (BookStack's `SAML2_SP_x509_KEY`); not tested.
+
+### Single logout (verified Dec 6, 2026)
+
+samael has `LogoutRequest`/`LogoutResponse` parsers but no logout flow, and its `UrlVerifier` is unusable for the SLS route: it decodes the query and re-encodes it before checking the signature, so ADFS's lowercase percent-encoding fails (exactly the case BookStack reads `$_SERVER['QUERY_STRING']` for), and it **panics** on an unsigned message, a `Signature` without `SigAlg`, or `SigAlg` = RSA-MGF1. Use this module instead: it checks the signature over the raw query, as php-saml does, and builds the outgoing messages. Extra dependencies: `flate2 = "1"`, `url = "2"`, `openssl = "0.10"` (all already in samael's tree).
+
+```rust
+use base64::{engine::general_purpose::STANDARD, Engine};
+use openssl::{hash::MessageDigest, pkey::{PKey, Private}, sign::{Signer, Verifier}, x509::X509};
+use samael::schema::{LogoutRequest, LogoutResponse};
+use std::io::Read;
+use url::form_urlencoded::{byte_serialize, parse};
+
+pub struct Slo {
+    pub sp_entity_id: String,
+    pub sls_url: String,          // this app's /saml2/sls
+    pub idp_entity_id: String,
+    pub idp_slo_url: String,
+    pub idp_cert: X509,
+    pub sp_key: Option<PKey<Private>>, // BookStack signs only when SAML2_SP_x509 is set
+    pub require_signature: bool,  // php-saml (BookStack) accepts unsigned logout messages
+}
+
+const SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
+const SHA512: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512";
+const SUCCESS: &str = "urn:oasis:names:tc:SAML:2.0:status:Success";
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+fn enc(s: &str) -> String { byte_serialize(s.as_bytes()).collect() }
+fn new_id() -> String {
+    let mut b = [0u8; 16];
+    openssl::rand::rand_bytes(&mut b).unwrap();
+    format!("_{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
+}
+
+impl Slo {
+    /// HTTP-Redirect binding check on the raw query string (`$_SERVER['QUERY_STRING']`), so the IdP's
+    /// own percent-encoding (ADFS: lowercase) is what gets verified. Returns the inflated XML.
+    fn verify(&self, raw_query: &str, key: &str) -> Result<String, String> {
+        let raw = |k: &str| raw_query.split('&').find_map(|p| p.strip_prefix(k)?.strip_prefix('='));
+        let val = |k: &str| parse(raw_query.as_bytes()).find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
+        let msg = raw(key).ok_or("missing message")?;
+        match (raw("Signature"), val("SigAlg")) {
+            (None, _) if !self.require_signature => {}
+            (None, _) => return Err("unsigned".into()),
+            (Some(_), None) => return Err("Signature without SigAlg".into()),
+            (Some(_), Some(alg)) => {
+                let md = match alg.as_str() {
+                    SHA256 => MessageDigest::sha256(),
+                    SHA512 => MessageDigest::sha512(),
+                    _ => return Err(format!("SigAlg not allowed: {alg}")),
+                };
+                let mut signed = format!("{key}={msg}");
+                if let Some(rs) = raw("RelayState") { signed += &format!("&RelayState={rs}"); }
+                signed += &format!("&SigAlg={}", raw("SigAlg").unwrap());
+                let sig = STANDARD.decode(val("Signature").unwrap()).map_err(|_| "bad Signature")?;
+                let pk = self.idp_cert.public_key().map_err(|e| e.to_string())?;
+                let mut v = Verifier::new(md, &pk).map_err(|e| e.to_string())?;
+                v.update(signed.as_bytes()).map_err(|e| e.to_string())?;
+                if !v.verify(&sig).unwrap_or(false) { return Err("signature invalid".into()); }
+            }
+        }
+        let deflated = STANDARD.decode(val(key).unwrap()).map_err(|_| "bad base64")?;
+        let mut xml = String::new();
+        flate2::read::DeflateDecoder::new(&deflated[..]).take(1 << 20)
+            .read_to_string(&mut xml).map_err(|_| "bad deflate")?;
+        Ok(xml)
+    }
+
+    fn check_issuer_dest(&self, issuer: Option<&str>, dest: Option<&str>) -> Result<(), String> {
+        if issuer.is_some_and(|i| i != self.idp_entity_id) { return Err("issuer mismatch".into()); }
+        if dest.is_some_and(|d| d != self.sls_url) { return Err("destination mismatch".into()); }
+        Ok(())
+    }
+
+    /// SLS with SAMLResponse: the IdP answering our logout request (`request_id` from the session).
+    pub fn accept_response(&self, raw_query: &str, request_id: &str) -> Result<(), String> {
+        let r: LogoutResponse = self.verify(raw_query, "SAMLResponse")?.parse().map_err(|e| format!("{e}"))?;
+        self.check_issuer_dest(r.issuer.as_ref().and_then(|i| i.value.as_deref()), r.destination.as_deref())?;
+        if r.in_response_to.as_deref() != Some(request_id) { return Err("InResponseTo mismatch".into()); }
+        match r.status.as_ref().and_then(|s| s.status_code.value.as_deref()) {
+            Some(SUCCESS) => Ok(()),
+            s => Err(format!("status {s:?}")),
+        }
+    }
+
+    /// SLS with SAMLRequest: IdP-initiated logout. Log the user out locally, then redirect to the
+    /// returned URL. Returns (NameID, redirect URL).
+    pub fn accept_request(&self, raw_query: &str) -> Result<(String, String), String> {
+        let r: LogoutRequest = self.verify(raw_query, "SAMLRequest")?.parse().map_err(|e| format!("{e}"))?;
+        self.check_issuer_dest(r.issuer.as_ref().and_then(|i| i.value.as_deref()), r.destination.as_deref())?;
+        let name_id = r.name_id.map(|n| n.value).ok_or("no NameID")?;
+        let relay = parse(raw_query.as_bytes()).find(|(n, _)| n == "RelayState").map(|(_, v)| v.into_owned());
+        let xml = format!(
+            r#"<samlp:LogoutResponse xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{}" Version="2.0" IssueInstant="{}" Destination="{}" InResponseTo="{}"><saml:Issuer>{}</saml:Issuer><samlp:Status><samlp:StatusCode Value="{SUCCESS}"/></samlp:Status></samlp:LogoutResponse>"#,
+            new_id(), now(), esc(&self.idp_slo_url), esc(r.id.as_deref().unwrap_or("")), esc(&self.sp_entity_id));
+        Ok((name_id, self.redirect("SAMLResponse", &xml, relay.as_deref())))
+    }
+
+    /// Start SP logout (BookStack's `logout()`): returns (request ID to keep in the session, URL).
+    pub fn logout_url(&self, name_id: &str, session_index: Option<&str>, relay: &str) -> (String, String) {
+        let id = new_id();
+        let si = session_index.map(|s| format!("<samlp:SessionIndex>{}</samlp:SessionIndex>", esc(s))).unwrap_or_default();
+        let xml = format!(
+            r#"<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{id}" Version="2.0" IssueInstant="{}" Destination="{}"><saml:Issuer>{}</saml:Issuer><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">{}</saml:NameID>{si}</samlp:LogoutRequest>"#,
+            now(), esc(&self.idp_slo_url), esc(&self.sp_entity_id), esc(name_id));
+        let url = self.redirect("SAMLRequest", &xml, Some(relay));
+        (id, url)
+    }
+
+    fn redirect(&self, key: &str, xml: &str, relay: Option<&str>) -> String {
+        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut z, xml.as_bytes()).unwrap();
+        let mut q = format!("{key}={}", enc(&STANDARD.encode(z.finish().unwrap())));
+        if let Some(r) = relay { q += &format!("&RelayState={}", enc(r)); }
+        if let Some(k) = &self.sp_key {
+            q += &format!("&SigAlg={}", enc(SHA256));
+            let mut s = Signer::new(MessageDigest::sha256(), k).unwrap();
+            s.update(q.as_bytes()).unwrap();
+            q += &format!("&Signature={}", enc(&STANDARD.encode(s.sign_to_vec().unwrap())));
+        }
+        format!("{}?{q}", self.idp_slo_url)
+    }
+}
+
+fn now() -> String { chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string() }
+```
+
+Routes: `logout()` calls `logout_url` and keeps the returned ID in the session (BookStack's `saml2_logout_request_id`); `/saml2/sls` passes the raw query string to `accept_response` (with that ID) or `accept_request`, depending on whether it has `SAMLResponse` or `SAMLRequest`, then logs the user out locally. Load `idp_cert` from the same metadata as the login recipe.
+
+| Case (IdP → SP, HTTP-Redirect) | php-saml `processSLO` | this module, BookStack defaults | `require_signature: true` | samael `UrlVerifier` |
+|---|---|---|---|---|
+| Signed response; signed response with lowercase percent-encoding (ADFS); signed IdP-initiated request | accept | accept | accept | lowercase: **wrong "bad signature"** |
+| Unsigned response or request | accept | accept | reject | **panic** |
+| Tampered body, tampered RelayState, tampered NameID, wrong key | reject | reject | reject | bad signature |
+| Wrong `InResponseTo`, failed status, wrong issuer | reject | reject | reject | (signature only) |
+| `Signature` without `SigAlg`; RSA-MGF1 `SigAlg` | reject | reject | reject | **panic** |
+| RSA-SHA1 `SigAlg`, valid signature | accept | **reject** (allow-list is SHA-256/512) | reject | error |
+
+14/15 match php-saml; the difference is the deliberate SHA-1 refusal (add SHA-1 to the match only if the IdP can't do better). Outgoing, php-saml acting as the IdP accepted the module's signed `LogoutRequest` (NameID and SessionIndex read back correctly) and its signed `LogoutResponse` to an IdP-initiated logout, and rejected a tampered one.
+
+Notes:
+- **Unsigned logout.** BookStack never sets `wantMessagesSigned`, so php-saml accepts unsigned logout messages; anyone can then log a user out by sending them a link. `require_signature: false` keeps that behaviour; set it to `true` when the IdP signs (most do).
+- **samael's `LogoutRequest` parser** reads `SessionIndex` as an attribute, but it is a child element, so it always comes back `None`; BookStack ignores it on IdP-initiated logout, so the module doesn't need it.
 
 ## `ssddanbrown/htmldiff` (no crate; port it by hand)
 

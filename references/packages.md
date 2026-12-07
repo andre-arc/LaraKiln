@@ -18,7 +18,11 @@
 | `league/flysystem-aws-s3-v3` | green | `s3` feature |
 | `resend/resend-laravel` | green | Resend mailer (`RESEND_API_KEY`) |
 | `spatie/laravel-permission` | green | Official crate `spatie-laravel-permission` (Spatie). Reuses PHP's five tables as-is (don't re-run the create migration); put `#[model(table = "users", morph = "App\\Models\\User")]` on the account model so `model_type` matches PHP; register `service_provider::<User, Role>()`; `use spatie_permission::HasRoles` gives `assign_role`, `has_role`, `has_permission_to`, `give_permission_to`. PHP caches permissions: set `PERMISSION_PHP_CACHE_STORE` or call `forgetCachedPermissions()` after Rust writes (verified: PHP 6.25 ↔ crate 0.1.3 on laravel-rust 0.2.0, MariaDB, grants read and written both ways) |
-| Other `spatie/laravel-*` with an official crate (list below) | yellow | Official crate `spatie-laravel-*` exists; LaraKiln hasn't verified it. Read its README's PHP section first (medialibrary, for one, shares PHP v11's media table via `use_php_media_model`) |
+| `spatie/laravel-translatable` | green | Official crate `spatie-laravel-translatable`. Same JSON column format as PHP (raw unicode, `meta->description` nested keys); `impl HasTranslations` on the model, read with `model.translations(&Translatable { locale, fallback_locale, .. })`, write with `set_translation(...)` then `update!` (verified: PHP 6.15 ↔ crate 0.1.4, both ways) |
+| `spatie/laravel-activitylog` | green | Official crate `spatie-laravel-activitylog`. Targets PHP **v5**'s `activity_log` table (`attribute_changes` column); a v4 table (`properties` only, `batch_uuid`) needs PHP's v5 upgrade migration first. Register `service_provider().without_migrations()`, `observe::<Article>(events)` in `with_events`, mirror `getActivitylogOptions()` in `impl ActivityModel`, and set `#[model(morph = "App\\Models\\Article")]` on subjects and causers or PHP can't resolve them. Causer: `with_causer(Some(ModelRef::of(&user)), async { ... })`; manual entries: `ActivityLog::default().activity().performed_on_model(..)?.caused_by_model(..)?.event(..).in_log(..).with_property(..).log(..)` (verified: PHP 5.1.6 ↔ crate 0.2.3; created, updated, deleted and manual entries both ways, dirty-only logging matches) |
+| `spatie/laravel-query-builder` | green | Official crate `spatie-laravel-query-builder`. See the recipe below: results matched PHP on 23 of 26 query strings; the rest are error-status and typed-filter differences (verified: PHP 7.3.10 ↔ crate 0.1.1) |
+| `spatie/laravel-medialibrary` | green | Official crate `spatie-laravel-medialibrary`. Share PHP v11's table and files: `library.use_php_media_model::<PhpMediaRecord>()?`, register it with `services.instance(library)`, `service_provider().without_migrations()`, and add a disk with PHP's name and root (`LocalDisk::new("storage/app/public").mount("/storage").public()`). Owners: `ModelRef::new("App\\Models\\Article", id)`. Mirror PHP's conversion definitions; PHP and Rust queue payloads differ, so use separate media queues (verified without conversions: PHP 11.23 ↔ crate 0.1.6; rows, paths `{id}/{file}`, custom properties, order and URLs read both ways; deletion and conversions not tested) |
+| Other `spatie/laravel-*` with an official crate (list below) | yellow | Official crate `spatie-laravel-*` exists; LaraKiln hasn't verified it. Read its README's PHP section first |
 | `intervention/image` | yellow | No drop-in crate: write the resize function with `image` (image-rs), `jpeg-encoder` and `webp`; recipe below. Resize, crop, EXIF orientation and encoding verified against BookStack's `ImageResizer`; drawing, text and watermarks aren't mapped |
 | `league/commonmark` | yellow | `comrak` (kivikakk, gjtorikian): byte-identical HTML for the CommonMark core plus the table, task list and strikethrough extensions; recipe below. Custom renderers become `create_formatter!` overrides; other league extensions (autolink, footnotes, heading permalinks, front matter, smart punctuation, ...) aren't verified |
 | `ssddanbrown/htmldiff` | yellow | No usable crate: port the library (MIT, ~1,100 lines of PHP, itself a port of htmldiff.net) by hand and test it against the PHP output below. `htmldiff` 0.1 (2018) matched 0 of 12 cases |
@@ -46,6 +50,42 @@
 All owned on crates.io by `freekmurze` (some also by the `github:spatie:crates` team), repos `github.com/spatie/laravel-<name>-rust`, depending on `laravel-rust >=0.1, <1.0`: activitylog, analytics, backup, csp, feed, health, honeypot, mailcoach-mailer, mailcoach-sdk, markdown, medialibrary, missing-page-redirector, newsletter, og-image, package-tools, pdf, permission, query-builder, responsecache, schedule-monitor, site-search, sitemap, slack-alerts, sluggable, stripe-webhooks, suspicious-login, tags, translatable, webhook-client, webhook-server.
 
 **Check the owner before mapping any crate.** crates.io already has dozens of unofficial `laravel-*` crates named after PHP packages (`laravel-permission`, `laravel-sanctum`, `laravel-pdf`, …) that aren't from those packages' authors. Look up `https://crates.io/api/v1/crates/<name>/owners`; map only to the package's own vendor (Spatie → `spatie-laravel-*`, owner `freekmurze`) or crates you've spiked.
+
+## `spatie/laravel-query-builder` recipe (verified on 7.3 / crate 0.1.1)
+
+PHP's `QueryBuilder::for(Article::class)->allowedFilters(AllowedFilter::partial('title'), AllowedFilter::exact('score'))->allowedSorts('score', 'title')->allowedIncludes('user')->get()` becomes:
+
+```rust
+use laravel::prelude::*;
+use serde_json::json;
+use spatie_query_builder::{AllowedFilter, AllowedInclude, QueryBuilder, QueryBuilderRequest};
+
+pub async fn index(request: Request) -> laravel::Result<Json<serde_json::Value>> {
+    // PHP's InvalidQuery exceptions are 400s; the crate's errors come out as 500 unless you map them.
+    let qb = QueryBuilderRequest::from_request(&request).map_err(|_| laravel::abort(400))?;
+    let articles = QueryBuilder::new(Article::query(), qb)
+        .allowed_filters([
+            AllowedFilter::partial("title", Article::title),
+            AllowedFilter::exact("score").parse_strings_as::<i64>(),
+        ])
+        .allowed_sorts(["score", "title"])
+        .allowed_includes([AllowedInclude::callback("user", |q| Ok(q.with(Article::user)))])
+        .get().await
+        // ponytail: also turns DB errors into 400; match on the crate's error type if that matters
+        .map_err(|e| if e.status().is_server_error() { laravel::abort(400) } else { e })?;
+    // An included relation: a.user.try_loaded() is Some(..) only when ?include=user was sent.
+    // A #[belongs_to] user field needs its user_id column on the model.
+    Ok(Json(json!(articles.iter().map(|a| json!({
+        "id": a.id,
+        "user": a.user.try_loaded().and_then(|u| u.as_ref().map(|u| u.name.clone())),
+    })).collect::<Vec<_>>())))
+}
+```
+
+Checked against PHP on 26 query strings over the same MariaDB rows. Results were identical for: no params, partial `filter[title]` (case-insensitive; `%`, `_` and `ü` matched literally; comma lists OR'd), exact `filter[score]=5,3`, `filter[user_id]`, combined filters, `sort=-score,title`, `sort=-id`, `include=user`, and empty `filter[title]=` or `sort=` (both ignored). Differences:
+
+- Unknown filter, sort or include names (`filter[text]`, `sort=text`, `include=posts`, `include=USER`): PHP 400, Rust 500 until you map the error as above.
+- A typed exact filter (`parse_strings_as::<i64>()`) rejects `filter[score]=abc` and `filter[score]=`. PHP sends `abc` to MySQL, which casts it to 0 and matches score 0, and PHP ignores the empty value. Leave out `parse_strings_as` if a client relies on that.
 
 ## `intervention/image` recipe (verified on v4)
 

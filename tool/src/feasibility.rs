@@ -223,6 +223,10 @@ fn package(p: &Value) -> (&'static str, String) {
         "league/flysystem-aws-s3-v3" => ("green", "s3 feature"),
         "resend/resend-laravel" => ("green", "built-in Resend mailer"),
         "spatie/laravel-permission" => ("green", "official crate spatie-laravel-permission (Spatie): shares PHP's tables both ways; set #[model(morph = \"App\\\\Models\\\\User\")] (verified: PHP 6.25 ↔ crate 0.1.3)"),
+        "spatie/laravel-translatable" => ("green", "official crate spatie-laravel-translatable: same JSON column format both ways, fallback and nested keys (verified: PHP 6.15 ↔ crate 0.1.4)"),
+        "spatie/laravel-activitylog" => ("green", "official crate spatie-laravel-activitylog: shares PHP v5's activity_log table both ways; set #[model(morph = ...)] to the PHP class; a v4 schema needs upgrading first (verified: PHP 5.1.6 ↔ crate 0.2.3)"),
+        "spatie/laravel-query-builder" => ("green", "official crate spatie-laravel-query-builder: same results for filters, sorts and includes; map its errors to 400 yourself (verified: PHP 7.3.10 ↔ crate 0.1.1, see packages.md)"),
+        "spatie/laravel-medialibrary" => ("green", "official crate spatie-laravel-medialibrary with use_php_media_model: shares PHP v11's media table and files both ways; mirror conversion definitions (verified without conversions: PHP 11.23 ↔ crate 0.1.6)"),
         n if n.strip_prefix("spatie/").is_some_and(|rest| SPATIE_CRATES.contains(&rest)) => {
             return ("yellow", format!("official crate spatie-{} (Spatie, owner freekmurze) exists, not verified by LaraKiln yet: check its PHP-compatibility docs", &n[7..]));
         }
@@ -311,6 +315,19 @@ fn report(inv: &Value) -> String {
             out += "\n";
         }
     }
+    let live = inv["live"].as_array().cloned().unwrap_or_default();
+    if !live.is_empty() {
+        out += &format!("## Live updates ({})\n\nLivewire spots that refresh themselves. Inertia equivalents (livewire-filament.md, verified):\n\n", live.len());
+        for l in &live {
+            let advice = if l["kind"] == "poll" {
+                "`usePoll(ms)` in the React page, with `{ only: [..] }` for one prop; no WebSockets needed"
+            } else {
+                "a live prop: `inertia::lazy(..).live(inertia::on(&Event { .. })?)` or `inertia::on_channel::<E>(..)`; needs Reverb, a queue worker and Echo with `live: echo()`"
+            };
+            out += &format!("- `{}` in `{}`: {advice}\n", l["match"].as_str().unwrap_or("?"), l["file"].as_str().unwrap_or("?"));
+        }
+        out += "\n";
+    }
     for note in inv["notes"].as_array().into_iter().flatten() {
         out += &format!("> Note: {}\n", note.as_str().unwrap_or(""));
     }
@@ -326,7 +343,8 @@ mod tests {
         assert_eq!(package(&json!({"name": "pestphp/pest", "dev": true})).0, "green");
         assert_eq!(package(&json!({"name": "livewire/livewire", "dev": false})).0, "red");
         assert_eq!(package(&json!({"name": "spatie/laravel-permission", "dev": false})).0, "green");
-        assert_eq!(package(&json!({"name": "spatie/laravel-medialibrary", "dev": false})).0, "yellow");
+        assert_eq!(package(&json!({"name": "spatie/laravel-medialibrary", "dev": false})).0, "green");
+        assert_eq!(package(&json!({"name": "spatie/laravel-tags", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "spatie/laravel-not-a-crate", "dev": false})).0, "red");
         assert_eq!(package(&json!({"name": "intervention/image", "dev": false})).0, "yellow");
         assert_eq!(package(&json!({"name": "league/commonmark", "dev": false})).0, "yellow");

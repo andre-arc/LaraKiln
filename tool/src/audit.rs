@@ -34,6 +34,7 @@ pub fn run(app: &Path, out: &Path, php: &str) -> Result<(), String> {
         "models": models(&app),
         "requests": requests(&app),
         "views": views(&app),
+        "live": live(&app),
         "jobs": bg.remove("job").unwrap_or_default(),
         "mail": bg.remove("mail").unwrap_or_default(),
         "notifications": bg.remove("notification").unwrap_or_default(),
@@ -256,6 +257,25 @@ fn views(app: &Path) -> Vec<Value> {
             }))
         })
         .collect()
+}
+
+/// Livewire's self-updating spots: `wire:poll` in Blade, Echo listeners (`#[On('echo:..')]`,
+/// `getListeners`) in components and Volt files. Each has an Inertia mapping in livewire-filament.md.
+fn live(app: &Path) -> Vec<Value> {
+    let pattern = Regex::new(r#"wire:poll(?:\.[\w.\-]+)?|['"](echo(?:-private|-presence|-notification)?:[^'"]+)['"]"#).unwrap();
+    let mut out = Vec::new();
+    for dir in ["resources/views", "app"] {
+        for e in WalkDir::new(app.join(dir)).into_iter().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".php")) {
+            let Ok(src) = fs::read_to_string(e.path()) else { continue };
+            let Ok(rel) = e.path().strip_prefix(app) else { continue };
+            let found: BTreeSet<String> = pattern.captures_iter(&src).map(|c| c.get(1).unwrap_or(c.get(0).unwrap()).as_str().to_string()).collect();
+            for m in found {
+                let kind = if m.starts_with("wire:poll") { "poll" } else { "echo" };
+                out.push(json!({ "id": format!("live:{}:{m}", rel.display()), "file": rel, "kind": kind, "match": m }));
+            }
+        }
+    }
+    out
 }
 
 fn classes(app: &Path, dir: &str, kind: &str) -> Vec<Value> {
@@ -534,6 +554,19 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(r["message"], json!(["required", "string", "max:255"]));
         assert_eq!(r["tags"], json!(["array", "Rule::in", "new Uppercase"]));
+    }
+
+    #[test]
+    fn finds_wire_poll_and_echo_listeners() {
+        let dir = std::env::temp_dir().join(format!("larakiln-live-{}", std::process::id()));
+        fs::create_dir_all(dir.join("resources/views/livewire")).unwrap();
+        fs::create_dir_all(dir.join("app/Livewire")).unwrap();
+        fs::write(dir.join("resources/views/livewire/stats.blade.php"), r#"<div wire:poll.5s="refresh">{{ $n }}</div><p wire:poll>x</p><p wire:click="go">y</p>"#).unwrap();
+        fs::write(dir.join("app/Livewire/Orders.php"), "#[On('echo:orders,OrderShipped')]\npublic function r() {}\nprotected function getListeners() { return [\"echo-private:orders.{$this->id},OrderUpdated\" => '$refresh']; }").unwrap();
+        let mut got: Vec<String> = live(&dir).iter().map(|v| format!("{}={}", v["kind"].as_str().unwrap(), v["match"].as_str().unwrap())).collect();
+        got.sort();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, ["echo=echo-private:orders.{$this->id},OrderUpdated", "echo=echo:orders,OrderShipped", "poll=wire:poll", "poll=wire:poll.5s"]);
     }
 
     #[test]

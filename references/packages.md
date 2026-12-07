@@ -36,7 +36,7 @@
 | `tightenco/ziggy` | yellow | Same freeze as Wayfinder: `php artisan ziggy:generate` writes the route list that `ziggy-js` reads; commit it and drop `@routes` from the Blade root view. Not run: no corpus app uses Ziggy |
 | `laravel/chisel` | green | Install-time tool that strips starter-kit features; not used at runtime |
 | `laravel/wayfinder` | yellow | Freeze the generated helpers: run `php artisan wayfinder:generate` once in the PHP app (add `--with-form` when the Vite plugin has `formVariants: true`), commit `resources/js/{routes,actions,wayfinder}` (they're in `.gitignore`), and remove the `wayfinder()` Vite plugin, which runs PHP on every build. Verified on the React starter kit: 56 files that import only each other, and all 38 page imports resolve. Keep URLs identical in the Rust routes, and edit the frozen files when routes change |
-| `onelogin/php-saml` | yellow | `samael` 0.0.22 (njaremko, the repo author) with the `xmlsec` feature: login (ACS) verified against php-saml 4 on 15 signed/forged responses, see the recipe below. Needs libxmlsec1 at build (`libxmlsec1-dev`, clang for bindgen) and at runtime. Single logout verified with a hand-written redirect-binding module (samael's `UrlVerifier` breaks on ADFS and panics on bad input). SP metadata untested. No-C alternative: a SAML-to-OIDC bridge (Keycloak, Authentik) plus the OIDC recipe |
+| `onelogin/php-saml` | yellow | `samael` 0.0.22 (njaremko, the repo author) with the `xmlsec` feature: login (ACS) verified against php-saml 4 on 15 signed/forged responses, see the recipe below. Needs libxmlsec1 at build (`libxmlsec1-dev`, clang for bindgen) and at runtime. Single logout verified with a hand-written redirect-binding module (samael's `UrlVerifier` breaks on ADFS and panics on bad input). SP metadata hand-written (samael's `sp.metadata()` declares the wrong logout binding and signing flags); matches php-saml. No-C alternative: a SAML-to-OIDC bridge (Keycloak, Authentik) plus the OIDC recipe |
 | `livewire/livewire`, `livewire/volt`, `filament/*` | red | PHP-only UI stacks; see `livewire-filament.md` (keep in PHP, or rewrite in Inertia or Jinja) |
 | `laravel/nova` | red | Not supported (commercial, closed source): keep it in PHP under your own licence |
 | Any `require-dev` package | green | Dev-only, not shipped |
@@ -845,7 +845,7 @@ Notes:
 - **Issue time.** samael rejects responses issued more than `max_issue_delay` ago (default 90 s); php-saml doesn't check this. The recipe uses 5 minutes; widen it if the IdP's clock drifts.
 - **IdP-initiated login** (no request ID) is off by default, as in BookStack. Turn on `allow_idp_initiated` only if the PHP app accepted it.
 - **Single logout:** see the next section.
-- **SP metadata:** `sp.metadata()` returns an `EntityDescriptor`; serialize it for the `/saml2/metadata` route and compare with the PHP output.
+- **SP metadata:** see "SP metadata" below; don't use samael's `sp.metadata()`.
 - **Encrypted assertions** need the SP key in `.key(...)` (BookStack's `SAML2_SP_x509_KEY`); not tested.
 
 ### Single logout (verified Dec 6, 2026)
@@ -992,6 +992,30 @@ Routes: `logout()` calls `logout_url` and keeps the returned ID in the session (
 Notes:
 - **Unsigned logout.** BookStack never sets `wantMessagesSigned`, so php-saml accepts unsigned logout messages; anyone can then log a user out by sending them a link. `require_signature: false` keeps that behaviour; set it to `true` when the IdP signs (most do).
 - **samael's `LogoutRequest` parser** reads `SessionIndex` as an attribute, but it is a child element, so it always comes back `None`; BookStack ignores it on IdP-initiated logout, so the module doesn't need it.
+
+### SP metadata (verified Dec 7, 2026)
+
+samael's `sp.metadata()` is wrong for BookStack in 6 of 9 fields compared with php-saml's `getSPMetadata()`: single logout as HTTP-POST (BookStack and the module above use HTTP-Redirect, so an IdP that imports it would POST logout messages to a GET route), `WantAssertionsSigned="true"` and `AuthnRequestsSigned="false"` whatever the config, no `NameIDFormat`, no `cacheDuration`, and its encryption key labelled `use="signing"`. Serve this instead from `/saml2/metadata` (content type `application/xml`, as BookStack sends it):
+
+```rust
+/// BookStack's `/saml2/metadata` (php-saml `Settings::getSPMetadata`). samael's `sp.metadata()` declares
+/// single logout as HTTP-POST, always `WantAssertionsSigned="true"` and `AuthnRequestsSigned="false"`,
+/// no NameIDFormat, and labels its encryption key `use="signing"`.
+/// `sp_cert_b64`: the SP certificate as base64 DER (BookStack's SAML2_SP_x509 without PEM header lines).
+pub fn sp_metadata(entity_id: &str, acs_url: &str, sls_url: &str, sp_cert_b64: Option<&str>) -> String {
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
+    let valid_until = (chrono::Utc::now() + chrono::Duration::days(2)).format("%Y-%m-%dT%H:%M:%SZ");
+    // php-saml adds an encryption key only with wantAssertionsEncrypted/wantNameIdEncrypted (BookStack: off).
+    let keys: String = sp_cert_b64.map(|c| format!(
+        r#"<md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:X509Data><ds:X509Certificate>{c}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>"#)).unwrap_or_default();
+    format!(
+        r#"<?xml version="1.0"?>
+<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" validUntil="{valid_until}" cacheDuration="PT604800S" entityID="{}"><md:SPSSODescriptor AuthnRequestsSigned="{}" WantAssertionsSigned="false" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">{keys}<md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="{}"/><md:NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</md:NameIDFormat><md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="{}" index="1"/></md:SPSSODescriptor></md:EntityDescriptor>"#,
+        esc(entity_id), sp_cert_b64.is_some(), esc(sls_url), esc(acs_url))
+}
+```
+
+Compared with php-saml run on BookStack's config, with and without `SAML2_SP_x509`: entity ID, ACS and SLS bindings and locations, NameIDFormat, `AuthnRequestsSigned`, `WantAssertionsSigned`, signing key, `validUntil` and `cacheDuration` all match, and php-saml's `validateMetadata` finds no schema errors. If the PHP app turns on `wantAssertionsEncrypted`, add a second `KeyDescriptor` with `use="encryption"`.
 
 ## `ssddanbrown/htmldiff` (no crate; port it by hand)
 

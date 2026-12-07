@@ -54,6 +54,30 @@ Livewire's "the page updates itself" features have documented Inertia equivalent
 
 Requirements: Inertia client 3.11+, Echo with `live: echo()` in `createInertiaApp`, broadcasting configured for Reverb, and `laravel reverb:start` plus a queue worker running. Private/presence channels need channel authorization (`routes/channels.rs`). `merge` props can't be live.
 
+## Inertia vs Topcoat for Livewire pages (docs only, unverified)
+
+[Topcoat](https://github.com/tokio-rs/topcoat) (tokio-rs, MIT, 0.12.1 on crates.io, owners `carllerche` and `pikaju`) is a separate Rust framework whose model is the closest to Livewire: components render on the server, a `#[shard]` re-renders on the server when its arguments change, and `$(...)` expressions run in the browser like Alpine, with no JS build. Compared from its README and `llms.txt` (Dec 7, 2026); nothing was ported or run.
+
+| Livewire | Inertia on Laravel Rust (recommended) | Topcoat |
+| --- | --- | --- |
+| Component class + Blade view | Handler + React page (`inertia::render`) | `#[component]` / `#[page]` with the `view!` macro: HTML stays on the server, written in Rust |
+| Public properties | Page props + `useForm` state in React | `signal(cx, ..)`: state lives in the browser and is sent back as a snapshot, so validate it like any client input |
+| `wire:model` | `useForm` / `<Form>` | `:value=$(..)` bound to a signal, `@input` handlers |
+| Action method (`wire:click="save"`) | A separate route + handler, form post | `#[procedure]` (async server function called from the browser) or a `#[route(POST)]` form |
+| Re-render after a property changes | Partial reload (`only: [..]`) | `#[shard]`: re-rendered on the server whenever a `$(...)` argument changes, HTML swapped in place: the closest match |
+| Alpine / `$wire.entangle` client-only state | React state | `$(...)` expressions: Rust that also compiles to JavaScript; a limited expression vocabulary, not arbitrary Rust |
+| `wire:navigate` | Inertia `<Link>` | `runtime::link` (prefetch on hover by default) |
+| `#[Lazy]` / placeholder | `inertia::defer` | `suspense`, `live!` |
+| `wire:poll` / Echo events | `usePoll`, live props over Reverb | `runtime::connected(cx)` (WebSocket) + `live!`, SSE, or WebSockets by hand; no polling helper or broadcasting layer documented |
+| `$this->validate($rules)` | `#[laravel::input]` structs | **None yet** ("Validations" is on its roadmap); validate by hand |
+| Auth, policies (`$this->authorize`) | Laravel Rust guards and policies | Sessions only (bring your own user lookup); authentication is on its roadmap. Shard and procedure endpoints **bypass page and layout guards**: authorize inside every one |
+| Eloquent models | The app's own `#[model]`s | Toasty (tokio-rs ORM): a second model layer for the same tables |
+| Queues, mail, events | Laravel Rust's | Mail (SMTP) only; background jobs are on its roadmap |
+| Same app as the rest of the port | Yes | No. Topcoat can expose itself as a tower service, but the Laravel Rust docs (0.1.4) have no way to mount one; it runs as a second server behind path routing, with its own sessions |
+| Maturity | Official, documented in Laravel Rust | "Early-stage and experimental. Expect breaking changes." |
+
+Takeaway: Topcoat copies Livewire's way of working more closely (server state, server re-render, no React rewrite), but in a Laravel Rust port it means a second framework, ORM and session store with no validation or auth yet. Inertia stays the recommendation for strategy 2. Topcoat is worth a spike only for a mostly-Livewire app that the user would rather rebuild as a standalone Rust app, or once Laravel Rust can mount tower services; port one page of `laravel/livewire-starter-kit` both ways before recommending it.
+
 ## Not recommended: Dioxus LiveView on the Axum router (unverified)
 
 Sometimes suggested as a "pure Rust Livewire". Laravel Rust is built on Axum, and handlers accept any Axum extractor (`handlers.md`), but the 0.1.4 docs have **no API for mounting a raw Axum router or tower service** (`nest_service`, `merge`). Even if it can be done, a LiveView island bypasses Inertia, the auth guards, `#[laravel::input]` validation and the test helpers, and it keeps a WebSocket and server-side state per open page. Needs a spike before LaraKiln recommends it; until then use live props or polling.

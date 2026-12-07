@@ -243,7 +243,7 @@ fn package(p: &Value) -> (&'static str, String) {
         "tightenco/ziggy" => ("yellow", "freeze `php artisan ziggy:generate` output into the frontend and keep URLs identical (packages.md)"),
         "laravel/chisel" => ("green", "starter-kit install-time feature stripper; nothing runs at request time"),
         "laravel/wayfinder" => ("yellow", "freeze the generated TypeScript helpers (`wayfinder:generate` once, commit them, drop the Vite plugin) and keep URLs identical (packages.md)"),
-        "onelogin/php-saml" => ("yellow", "samael with the xmlsec feature (needs libxmlsec1); login and single logout verified against php-saml, see packages.md"),
+        "onelogin/php-saml" => ("yellow", "samael with the xmlsec feature (needs libxmlsec1); login, single logout and SP metadata verified against php-saml, see packages.md"),
         "livewire/livewire" | "livewire/volt" => ("red", "PHP-only UI stack; rewrite the UI in Inertia or Jinja"),
         "laravel/nova" => ("red", "Nova is not supported (commercial, closed source); keep the Nova panel in PHP under your own licence"),
         n if n.starts_with("filament/") => ("red", "PHP-only UI stack; rewrite the UI in Inertia or Jinja"),
